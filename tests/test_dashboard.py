@@ -95,6 +95,37 @@ def scan_report():
     }
 
 
+def investigation_report():
+    return {
+        "scan": {
+            "account_id": ACCOUNT_ID,
+            "region": "us-east-1",
+            "started_at": "2026-12-19T11:00:00+00:00",
+            "sources": ["CloudTrail Event History management events"],
+        },
+        "coverage": {"records_received": 1, "processing_errors": []},
+        "detections": [
+            {
+                "detection_id": "det-standalone",
+                "event_time": "2026-12-19T10:55:00+00:00",
+                "rule_id": "AF-IAM-002",
+                "severity": "HIGH",
+                "event_name": "CreateAccessKey",
+            }
+        ],
+        "timeline": [
+            {
+                "event_id": "event-standalone",
+                "event_time": "2026-12-19T10:54:00+00:00",
+                "event_source": "aws.iam",
+                "event_name": "CreateAccessKey",
+                "rule_ids": ["AF-IAM-002"],
+                "correlations": [],
+            }
+        ],
+    }
+
+
 class DashboardTests(unittest.TestCase):
     def test_imports_reports_and_serves_account_scoped_dashboard_data(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -255,6 +286,69 @@ class DashboardTests(unittest.TestCase):
         self.assertIn("&lt;img src=x onerror=alert(1)&gt;", html_content)
         self.assertNotIn("<img src=x onerror=alert(1)>", html_content)
 
+    def test_investigation_and_remediation_reports_display_without_scan(self):
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "dashboard.sqlite3"
+            import_investigation_report(database, investigation_report())
+            import_remediation_audit(
+                database,
+                [
+                    {
+                        "record_type": "remediation",
+                        "account_id": ACCOUNT_ID,
+                        "timestamp": "2026-12-19T12:00:00+00:00",
+                        "action": "enable-s3-versioning",
+                        "mode": "apply",
+                        "status": "applied",
+                    }
+                ],
+            )
+            app = create_app(database)
+            endpoint = next(
+                route.endpoint
+                for route in app.routes
+                if getattr(route, "path", None) == "/api/dashboard"
+            )
+            data = endpoint()
+
+        self.assertTrue(data["has_data"])
+        self.assertIsNone(data["latest_scan"])
+        self.assertEqual("AVAILABLE", data["threats"]["status"])
+        self.assertEqual(1, data["threats"]["count"])
+        self.assertEqual("AF-IAM-002", data["threats"]["recent"][0]["rule_id"])
+        self.assertEqual("AVAILABLE", data["remediations"]["status"])
+        self.assertEqual(1, data["remediations"]["count"])
+
+    def test_remediation_only_report_displays_without_scan_or_investigation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "dashboard.sqlite3"
+            import_remediation_audit(
+                database,
+                [
+                    {
+                        "record_type": "remediation",
+                        "account_id": ACCOUNT_ID,
+                        "timestamp": "2026-12-19T12:00:00+00:00",
+                        "action": "enable-s3-versioning",
+                        "mode": "apply",
+                        "status": "applied",
+                    }
+                ],
+            )
+            app = create_app(database)
+            endpoint = next(
+                route.endpoint
+                for route in app.routes
+                if getattr(route, "path", None) == "/api/dashboard"
+            )
+            data = endpoint()
+
+        self.assertTrue(data["has_data"])
+        self.assertIsNone(data["latest_scan"])
+        self.assertEqual("NOT_IMPORTED", data["threats"]["status"])
+        self.assertEqual("AVAILABLE", data["remediations"]["status"])
+        self.assertEqual(1, data["remediations"]["count"])
+
     def test_masked_scan_reports_are_rejected_for_account_scoping(self):
         report = scan_report()
         report["scan"]["account_id"] = "1234****9012"
@@ -302,13 +396,33 @@ class DashboardTests(unittest.TestCase):
             page_endpoint = next(
                 route.endpoint for route in app.routes if getattr(route, "path", None) == "/"
             )
+            script_endpoint = next(
+                route.endpoint
+                for route in app.routes
+                if getattr(route, "path", None) == "/dashboard.js"
+            )
+            styles_endpoint = next(
+                route.endpoint
+                for route in app.routes
+                if getattr(route, "path", None) == "/dashboard.css"
+            )
             data = data_endpoint()
             page = page_endpoint()
+            script = script_endpoint().body.decode("utf-8")
+            styles = styles_endpoint().body.decode("utf-8")
 
         self.assertFalse(data["has_data"])
         self.assertEqual("NOT_IMPORTED", data["threats"]["status"])
-        self.assertIn("textContent", page)
-        self.assertNotIn("https://", page)
+        self.assertIn('id="app"', page)
+        self.assertIn('/dashboard.js', page)
+        self.assertIn("textContent", script)
+        self.assertIn("function refresh", script)
+        self.assertIn("finding-search", script)
+        self.assertNotIn("--scan-report", script)
+        self.assertIn("does not upload files", script)
+        self.assertIn(".summary-grid", styles)
+        self.assertNotIn("Security overview", page)
+        self.assertNotIn("https://", page + script + styles)
 
     def test_dashboard_only_allows_loopback_hosts(self):
         for host in ("127.0.0.1", "::1", "localhost"):

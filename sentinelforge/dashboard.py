@@ -24,6 +24,8 @@ ACCOUNT_ID_PATTERN = re.compile(r"^\d{12}$")
 SEVERITIES = ("CRITICAL", "HIGH", "MEDIUM", "LOW", "INFORMATIONAL")
 
 DASHBOARD_HTML = files("sentinelforge").joinpath("dashboard.html").read_text(encoding="utf-8")
+DASHBOARD_CSS = files("sentinelforge").joinpath("dashboard.css").read_text(encoding="utf-8")
+DASHBOARD_JS = files("sentinelforge").joinpath("dashboard.js").read_text(encoding="utf-8")
 
 
 @contextmanager
@@ -464,6 +466,151 @@ def _assessment_status(checks: list[dict[str, str]]) -> str:
     return "CHECKS_RAN"
 
 
+def _threats_for_account(
+    connection: sqlite3.Connection,
+    account_id: str | None,
+) -> dict[str, Any]:
+    if account_id is None:
+        return {
+            "status": "NOT_IMPORTED",
+            "count": 0,
+            "by_severity": {},
+            "recent": [],
+            "sources": [],
+            "coverage": {},
+            "timeline": [],
+        }
+
+    investigation = connection.execute(
+        """
+        SELECT report_id, started_at, report_json
+        FROM investigation_reports
+        WHERE account_id = ?
+        ORDER BY started_at DESC
+        LIMIT 1
+        """,
+        (account_id,),
+    ).fetchone()
+    if investigation is None:
+        return {
+            "status": "NOT_IMPORTED",
+            "count": 0,
+            "by_severity": {},
+            "recent": [],
+            "sources": [],
+            "coverage": {},
+            "timeline": [],
+        }
+
+    investigation_report = json.loads(investigation["report_json"])
+    threat_rows = connection.execute(
+        """
+        SELECT * FROM detections WHERE report_id = ?
+        ORDER BY event_time DESC LIMIT 20
+        """,
+        (investigation["report_id"],),
+    ).fetchall()
+    threat_count = connection.execute(
+        "SELECT COUNT(*) AS count FROM detections WHERE report_id = ?",
+        (investigation["report_id"],),
+    ).fetchone()["count"]
+    threat_severity = connection.execute(
+        """
+        SELECT severity, COUNT(*) AS count FROM detections
+        WHERE report_id = ? GROUP BY severity
+        """,
+        (investigation["report_id"],),
+    ).fetchall()
+    threat_records = [
+        {
+            "detection_id": row["detection_id"],
+            "event_time": row["event_time"],
+            "rule_id": row["rule_id"],
+            "severity": row["severity"],
+            "category": row["category"],
+            "risk_score": row["risk_score"],
+            "event_name": row["event_name"],
+            "recommended_action": row["recommended_action"],
+            "evidence": json.loads(row["evidence_json"]),
+        }
+        for row in threat_rows
+    ]
+    investigation_scan = investigation_report.get("scan", {})
+    source_names = (
+        investigation_scan.get("sources", [])
+        if isinstance(investigation_scan, dict)
+        else []
+    )
+    if not isinstance(source_names, list):
+        source_names = []
+    source_names = [source for source in source_names if isinstance(source, str)]
+    timeline = investigation_report.get("timeline", [])
+    if not isinstance(timeline, list):
+        timeline = []
+    timeline = [event for event in timeline if isinstance(event, dict)]
+    investigation_coverage = investigation_report.get("coverage", {})
+    if not isinstance(investigation_coverage, dict):
+        investigation_coverage = {}
+    return {
+        "status": "AVAILABLE",
+        "report_started_at": investigation["started_at"],
+        "count": threat_count,
+        "by_severity": {row["severity"]: row["count"] for row in threat_severity},
+        "recent": published_report(
+            {"scan": {"account_id": account_id}, "records": threat_records}
+        )["records"],
+        "sources": published_report(
+            {"scan": {"account_id": account_id}, "sources": source_names}
+        )["sources"],
+        "coverage": published_report(
+            {"scan": {"account_id": account_id}, "coverage": investigation_coverage}
+        )["coverage"],
+        "timeline": published_report(
+            {"scan": {"account_id": account_id}, "records": timeline[-50:]}
+        )["records"],
+    }
+
+
+def _remediations_for_account(
+    connection: sqlite3.Connection,
+    account_id: str | None,
+) -> dict[str, Any]:
+    if account_id is None:
+        return {"status": "NOT_IMPORTED", "count": 0, "recent": []}
+
+    remediation_rows = connection.execute(
+        "SELECT COUNT(*) AS count FROM remediation_events WHERE account_id = ?",
+        (account_id,),
+    ).fetchone()
+    recent_rows = connection.execute(
+        """
+        SELECT * FROM remediation_events WHERE account_id = ?
+        ORDER BY occurred_at DESC LIMIT 20
+        """,
+        (account_id,),
+    ).fetchall()
+    records = [
+        {
+            "occurred_at": row["occurred_at"],
+            "action": row["action"],
+            "resource": row["resource"],
+            "actor_arn": row["actor_arn"],
+            "reason": row["reason"],
+            "mode": row["mode"],
+            "status": row["status"],
+            "result": row["result"],
+        }
+        for row in recent_rows
+    ]
+    return {
+        "status": "AVAILABLE" if remediation_rows["count"] else "NO_RECORDS",
+        "count": remediation_rows["count"],
+        "recent": published_report(
+            {"scan": {"account_id": account_id}, "records": records}
+        )["records"],
+    }
+
+
 def _dashboard_payload(database_path: Path) -> dict[str, Any]:
     with _connection(database_path) as connection:
         latest = connection.execute(
@@ -482,8 +629,33 @@ def _dashboard_payload(database_path: Path) -> dict[str, Any]:
             """
         ).fetchall()
         if latest is None:
+            standalone_investigation = connection.execute(
+                """
+                SELECT account_id FROM investigation_reports
+                ORDER BY started_at DESC LIMIT 1
+                """
+            ).fetchone()
+            if standalone_investigation is not None:
+                account_id = standalone_investigation["account_id"]
+            else:
+                latest_remediation = connection.execute(
+                    """
+                    SELECT account_id FROM remediation_events
+                    ORDER BY occurred_at DESC LIMIT 1
+                    """
+                ).fetchone()
+                account_id = (
+                    latest_remediation["account_id"]
+                    if latest_remediation is not None
+                    else None
+                )
+            threats = _threats_for_account(connection, account_id)
+            remediations = _remediations_for_account(connection, account_id)
             return {
-                "has_data": False,
+                "has_data": (
+                    threats["status"] == "AVAILABLE"
+                    or remediations["status"] == "AVAILABLE"
+                ),
                 "latest_scan": None,
                 "empty_services": {
                     name: {
@@ -492,16 +664,8 @@ def _dashboard_payload(database_path: Path) -> dict[str, Any]:
                     }
                     for name in ("IAM", "S3", "EC2 / Network")
                 },
-                "threats": {
-                    "status": "NOT_IMPORTED",
-                    "count": 0,
-                    "by_severity": {},
-                    "recent": [],
-                    "sources": [],
-                    "coverage": {},
-                    "timeline": [],
-                },
-                "remediations": {"status": "NOT_IMPORTED", "count": 0, "recent": []},
+                "threats": threats,
+                "remediations": remediations,
                 "scan_history": [],
             }
 
@@ -554,133 +718,8 @@ def _dashboard_payload(database_path: Path) -> dict[str, Any]:
             assessments = _service_assessment(check_results, checks)
             services[name]["assessment_status"] = _assessment_status(assessments)
 
-        investigation = connection.execute(
-            """
-            SELECT report_id, started_at, report_json
-            FROM investigation_reports
-            WHERE account_id = ?
-            ORDER BY started_at DESC
-            LIMIT 1
-            """,
-            (account_id,),
-        ).fetchone()
-        if investigation is None:
-            threats = {
-                "status": "NOT_IMPORTED",
-                "count": 0,
-                "by_severity": {},
-                "recent": [],
-                "sources": [],
-                "coverage": {},
-                "timeline": [],
-            }
-        else:
-            investigation_report = json.loads(investigation["report_json"])
-            threat_rows = connection.execute(
-                """
-                SELECT * FROM detections WHERE report_id = ?
-                ORDER BY event_time DESC LIMIT 20
-                """,
-                (investigation["report_id"],),
-            ).fetchall()
-            threat_count = connection.execute(
-                "SELECT COUNT(*) AS count FROM detections WHERE report_id = ?",
-                (investigation["report_id"],),
-            ).fetchone()["count"]
-            threat_severity = connection.execute(
-                """
-                SELECT severity, COUNT(*) AS count FROM detections
-                WHERE report_id = ? GROUP BY severity
-                """,
-                (investigation["report_id"],),
-            ).fetchall()
-            threat_records = [
-                {
-                    "detection_id": row["detection_id"],
-                    "event_time": row["event_time"],
-                    "rule_id": row["rule_id"],
-                    "severity": row["severity"],
-                    "category": row["category"],
-                    "risk_score": row["risk_score"],
-                    "event_name": row["event_name"],
-                    "recommended_action": row["recommended_action"],
-                    "evidence": json.loads(row["evidence_json"]),
-                }
-                for row in threat_rows
-            ]
-            investigation_scan = investigation_report.get("scan", {})
-            source_names = (
-                investigation_scan.get("sources", [])
-                if isinstance(investigation_scan, dict)
-                else []
-            )
-            if not isinstance(source_names, list):
-                source_names = []
-            source_names = [source for source in source_names if isinstance(source, str)]
-            timeline = investigation_report.get("timeline", [])
-            if not isinstance(timeline, list):
-                timeline = []
-            timeline = [event for event in timeline if isinstance(event, dict)]
-            investigation_coverage = investigation_report.get("coverage", {})
-            if not isinstance(investigation_coverage, dict):
-                investigation_coverage = {}
-            threats = {
-                "status": "AVAILABLE",
-                "report_started_at": investigation["started_at"],
-                "count": threat_count,
-                "by_severity": {row["severity"]: row["count"] for row in threat_severity},
-                "recent": published_report(
-                    {"scan": {"account_id": account_id}, "records": threat_records}
-                )["records"],
-                "sources": (
-                    published_report(
-                        {"scan": {"account_id": account_id}, "sources": source_names}
-                    )["sources"]
-                    if isinstance(source_names, list)
-                    else []
-                ),
-                "coverage": published_report(
-                    {
-                        "scan": {"account_id": account_id},
-                        "coverage": investigation_coverage,
-                    }
-                )["coverage"],
-                "timeline": published_report(
-                    {"scan": {"account_id": account_id}, "records": timeline[-50:]}
-                )["records"],
-            }
-
-        remediation_rows = connection.execute(
-            "SELECT COUNT(*) AS count FROM remediation_events WHERE account_id = ?",
-            (account_id,),
-        ).fetchone()
-        recent_remediation_rows = connection.execute(
-            """
-            SELECT * FROM remediation_events WHERE account_id = ?
-            ORDER BY occurred_at DESC LIMIT 20
-            """,
-            (account_id,),
-        ).fetchall()
-        remediation_records = [
-            {
-                "occurred_at": row["occurred_at"],
-                "action": row["action"],
-                "resource": row["resource"],
-                "actor_arn": row["actor_arn"],
-                "reason": row["reason"],
-                "mode": row["mode"],
-                "status": row["status"],
-                "result": row["result"],
-            }
-            for row in recent_remediation_rows
-        ]
-        remediations = {
-            "status": "AVAILABLE" if remediation_rows["count"] else "NO_RECORDS",
-            "count": remediation_rows["count"],
-            "recent": published_report(
-                {"scan": {"account_id": account_id}, "records": remediation_records}
-            )["records"],
-        }
+        threats = _threats_for_account(connection, account_id)
+        remediations = _remediations_for_account(connection, account_id)
         history = [
             {
                 "account_id": row["account_id"],
@@ -889,14 +928,22 @@ def create_app(database_path: str | Path = "sentinelforge-dashboard.sqlite3") ->
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["Cache-Control"] = "no-store"
         response.headers["Content-Security-Policy"] = (
-            "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
-            "connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'"
+            "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; "
+            "img-src 'self' data:; object-src 'none'; frame-ancestors 'none'"
         )
         return response
 
     @app.get("/", response_class=HTMLResponse)
     def dashboard_page() -> str:
         return DASHBOARD_HTML
+
+    @app.get("/dashboard.css")
+    def dashboard_styles() -> Response:
+        return Response(content=DASHBOARD_CSS, media_type="text/css")
+
+    @app.get("/dashboard.js")
+    def dashboard_script() -> Response:
+        return Response(content=DASHBOARD_JS, media_type="application/javascript")
 
     @app.get("/api/dashboard")
     def dashboard_data() -> dict[str, Any]:

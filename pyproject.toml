@@ -28,7 +28,7 @@ dashboard = [
 include = ["sentinelforge*"]
 
 [tool.setuptools.package-data]
-sentinelforge = ["dashboard.html"]
+sentinelforge = ["dashboard.html", "dashboard.css", "dashboard.js"]
 
 [tool.ruff]
 line-length = 100
