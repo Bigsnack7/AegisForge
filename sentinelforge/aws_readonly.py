@@ -2,7 +2,6 @@ from collections.abc import Callable
 from typing import Any
 
 READONLY_PREFIXES = ("Get", "List", "Describe")
-DOCUMENTED_EXCEPTIONS = frozenset({"GenerateCredentialReport"})
 
 
 class ReadOnlyAWSError(RuntimeError):
@@ -16,12 +15,13 @@ class ReadOnlyAWSClient:
         self._client = client
         self._service = service
 
-    @staticmethod
-    def _operation_allowed(operation: str) -> bool:
+    def _operation_allowed(self, operation: str) -> bool:
         operation_name = "".join(part.capitalize() for part in operation.split("_"))
-        if operation_name in DOCUMENTED_EXCEPTIONS:
+        if operation_name.startswith(READONLY_PREFIXES):
             return True
-        return operation_name.startswith(READONLY_PREFIXES)
+        if self._service == "cloudtrail":
+            return operation_name.casefold() == "lookupevents"
+        return self._service == "logs" and operation_name.casefold() == "filterlogevents"
 
     def __getattr__(self, operation: str) -> Callable[..., Any]:
         if operation == "get_paginator":
@@ -33,12 +33,7 @@ class ReadOnlyAWSClient:
         return getattr(self._client, operation)
 
     def _get_paginator(self, operation: str) -> Any:
-        if not operation.startswith(("describe_", "list_", "get_")):
-            raise ReadOnlyAWSError(
-                f"Mutation or unsupported AWS paginator blocked: {self._service}.{operation}"
-            )
-        operation_name = "".join(part.capitalize() for part in operation.split("_"))
-        if not self._operation_allowed(operation_name):
+        if not self._operation_allowed(operation):
             raise ReadOnlyAWSError(
                 f"Mutation or unsupported AWS paginator blocked: {self._service}.{operation}"
             )

@@ -7,6 +7,7 @@ on:
     paths:
       - "sentinelforge/**"
       - "pyproject.toml"
+      - "config/**"
       - ".github/workflows/sentinelforge-scan.yml"
   schedule:
     - cron: "23 7 * * 1"
@@ -47,8 +48,8 @@ jobs:
           aws-region: us-east-1
           role-session-name: sentinelforge-scan-${{ github.run_id }}
 
-      - name: Scan AWS account and enforce the critical-severity gate
-        run: python -m sentinelforge scan --region us-east-1 --fail-on critical --exceptions config/exceptions.yaml --published
+      - name: Scan AWS account and enforce the configured severity gate
+        run: python -m sentinelforge scan --region us-east-1 --exceptions config/exceptions.yaml --published
 
       - name: Upload JSON report and JSONL audit log
         if: always()

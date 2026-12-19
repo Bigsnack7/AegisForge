@@ -18,6 +18,10 @@ locals {
   sentinelforge_remediation_bucket_arns = length(var.sentinelforge_remediation_bucket_names) > 0 ? [
     for name in var.sentinelforge_remediation_bucket_names : "arn:${local.partition}:s3:::${name}"
   ] : ["arn:${local.partition}:s3:::sentinelforge-no-bucket-allowlisted"]
+
+  sentinelforge_remediation_iam_role_arns = length(var.sentinelforge_remediation_iam_role_names) > 0 ? [
+    for name in var.sentinelforge_remediation_iam_role_names : "arn:${local.partition}:iam::${local.acct}:role/${name}"
+  ] : ["arn:${local.partition}:iam::${local.acct}:role/sentinelforge-no-role-allowlisted"]
 }
 
 data "aws_iam_policy_document" "sentinelforge_scan" {
@@ -38,6 +42,9 @@ data "aws_iam_policy_document" "sentinelforge_scan" {
     actions = [
       "s3:GetBucketLocation",
       "s3:GetBucketPublicAccessBlock",
+      "s3:GetBucketAcl",
+      "s3:GetBucketPolicy",
+      "s3:GetBucketPolicyStatus",
       "s3:GetEncryptionConfiguration",
       "s3:GetBucketVersioning",
     ]
@@ -49,6 +56,13 @@ data "aws_iam_policy_document" "sentinelforge_scan" {
     actions = [
       "ec2:DescribeSecurityGroups",
       "ec2:DescribeVolumes",
+      "ec2:DescribeInstances",
+      "ec2:DescribeSnapshots",
+      "ec2:DescribeSnapshotAttribute",
+      "ec2:DescribeVpcs",
+      "ec2:DescribeFlowLogs",
+      "ec2:DescribeSubnets",
+      "ec2:DescribeRouteTables",
       "ec2:GetEbsEncryptionByDefault",
     ]
     resources = ["*"]
@@ -60,8 +74,8 @@ data "aws_iam_policy_document" "sentinelforge_scan" {
   }
 
   statement {
-    sid       = "ReadRegionalCloudTrailPosture"
-    actions   = ["cloudtrail:DescribeTrails", "cloudtrail:GetTrailStatus"]
+    sid       = "ListRegionalCloudTrails"
+    actions   = ["cloudtrail:DescribeTrails"]
     resources = ["*"]
     condition {
       test     = "StringEquals"
@@ -71,14 +85,130 @@ data "aws_iam_policy_document" "sentinelforge_scan" {
   }
 
   statement {
-    sid = "ReadIamPasswordAndAccessKeyPosture"
+    sid       = "LookupRegionalCloudTrailManagementEvents"
+    actions   = ["cloudtrail:LookupEvents"]
+    resources = ["*"]
+    condition {
+      test     = "StringEquals"
+      variable = "aws:RequestedRegion"
+      values   = [local.region]
+    }
+  }
+
+  statement {
+    sid       = "ReadHoneypotWebAccessLogs"
+    actions   = ["logs:FilterLogEvents"]
+    resources = ["arn:${local.partition}:logs:${local.region}:${local.acct}:log-group:/honeypot/*/web/access"]
+    condition {
+      test     = "StringEquals"
+      variable = "aws:RequestedRegion"
+      values   = [local.region]
+    }
+  }
+
+  statement {
+    sid = "ReadRegionalCloudTrailConfiguration"
+    actions = [
+      "cloudtrail:GetTrailStatus",
+      "cloudtrail:GetTrail",
+      "cloudtrail:GetEventSelectors",
+    ]
+    resources = ["arn:${local.partition}:cloudtrail:${local.region}:${local.acct}:trail/*"]
+    condition {
+      test     = "StringEquals"
+      variable = "aws:RequestedRegion"
+      values   = [local.region]
+    }
+  }
+
+  statement {
+    sid = "ReadIamAccountAndCredentialPosture"
     actions = [
       "iam:GetAccountPasswordPolicy",
       "iam:ListUsers",
       "iam:ListAccessKeys",
       "iam:GetAccessKeyLastUsed",
+      "iam:ListRoles",
+      "iam:ListGroups",
     ]
     resources = ["*"]
+  }
+
+  statement {
+    sid = "ReadAttachedIamPolicies"
+    actions = [
+      "iam:GetPolicy",
+      "iam:GetPolicyVersion",
+    ]
+    resources = [
+      "arn:${local.partition}:iam::${local.acct}:policy/*",
+      "arn:${local.partition}:iam::aws:policy/*",
+    ]
+  }
+
+  statement {
+    sid = "ReadIamUserPolicyAttachmentsAndMembership"
+    actions = [
+      "iam:ListAttachedUserPolicies",
+      "iam:ListGroupsForUser",
+    ]
+    resources = ["arn:${local.partition}:iam::${local.acct}:user/*"]
+  }
+
+  statement {
+    sid = "ReadIamUserInlinePolicies"
+    actions = [
+      "iam:GetLoginProfile",
+      "iam:ListUserPolicies",
+      "iam:GetUserPolicy",
+    ]
+    resources = ["arn:${local.partition}:iam::${local.acct}:user/*"]
+  }
+
+  statement {
+    sid = "ReadIamGroupInlinePolicies"
+    actions = [
+      "iam:ListAttachedGroupPolicies",
+      "iam:ListGroupPolicies",
+      "iam:GetGroupPolicy",
+    ]
+    resources = ["arn:${local.partition}:iam::${local.acct}:group/*"]
+  }
+
+  statement {
+    sid = "ReadIamRoleInlinePolicies"
+    actions = [
+      "iam:ListAttachedRolePolicies",
+      "iam:ListRolePolicies",
+      "iam:GetRolePolicy",
+    ]
+    resources = ["arn:${local.partition}:iam::${local.acct}:role/*"]
+  }
+
+  statement {
+    sid       = "ListRegionalKmsKeys"
+    actions   = ["kms:ListKeys"]
+    resources = ["*"]
+    condition {
+      test     = "StringEquals"
+      variable = "aws:RequestedRegion"
+      values   = [local.region]
+    }
+  }
+
+  statement {
+    sid = "ReadRegionalKmsKeyPosture"
+    actions = [
+      "kms:DescribeKey",
+      "kms:GetKeyRotationStatus",
+      "kms:GetKeyPolicy",
+    ]
+    resources = ["arn:${local.partition}:kms:${local.region}:${local.acct}:key/*"]
+    condition {
+      test     = "StringEquals"
+      variable = "aws:RequestedRegion"
+      values   = [local.region]
+    }
   }
 }
 
@@ -130,6 +260,18 @@ data "aws_iam_policy_document" "sentinelforge_remediate" {
       "iam:GetUser",
     ]
     resources = ["*"]
+  }
+
+  statement {
+    sid = "ReversibleAllowlistedIamRoleRemediation"
+    actions = [
+      "iam:GetRole",
+      "iam:ListAttachedRolePolicies",
+      "iam:DetachRolePolicy",
+      "iam:AttachRolePolicy",
+      "iam:UpdateAssumeRolePolicy",
+    ]
+    resources = local.sentinelforge_remediation_iam_role_arns
   }
 
   statement {

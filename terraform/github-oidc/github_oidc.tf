@@ -44,6 +44,22 @@ variable "sentinelforge_remediate_subs" {
   ]
 }
 
+variable "sentinelforge_remediation_iam_role_names" {
+  description = "Exact IAM role names eligible for SentinelForge policy-attachment and trust-policy remediation."
+  type        = set(string)
+  default     = []
+
+  validation {
+    condition = alltrue([
+      for name in var.sentinelforge_remediation_iam_role_names :
+      can(regex("^[A-Za-z0-9+=,.@_-]{1,64}$", name)) &&
+      !can(regex("^sentinelforge-", name)) &&
+      !can(regex("^honeypot-soc-dev-github-", name))
+    ])
+    error_message = "IAM remediation role names must be valid, non-platform role names."
+  }
+}
+
 variable "aws_region" {
   description = "AWS region used by the Terraform deployment workflows."
   type        = string

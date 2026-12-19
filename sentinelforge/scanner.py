@@ -12,6 +12,7 @@ from sentinelforge.checks.base import CheckContext
 from sentinelforge.checks.registry import build_check_registry
 from sentinelforge.models import Finding
 from sentinelforge.scoring import calculate_risk
+from sentinelforge.security_summary import build_security_summary
 
 APPROVED_REGION = "us-east-1"
 
@@ -22,7 +23,11 @@ def _permission_error(error: ClientError) -> tuple[str, str]:
     return code, message
 
 
-def scan_account(session: Any | None = None, region: str = APPROVED_REGION) -> dict:
+def scan_account(
+    session: Any | None = None,
+    region: str = APPROVED_REGION,
+    remediation_audit: str | Path | None = None,
+) -> dict:
     if region != APPROVED_REGION:
         raise ValueError(f"SentinelForge is locked to {APPROVED_REGION}; got {region}.")
 
@@ -46,6 +51,7 @@ def scan_account(session: Any | None = None, region: str = APPROVED_REGION) -> d
             aws_session.client("cloudtrail", region_name=region), "cloudtrail"
         ),
         "iam": ReadOnlyAWSClient(aws_session.client("iam", region_name=region), "iam"),
+        "kms": ReadOnlyAWSClient(aws_session.client("kms", region_name=region), "kms"),
     }
     context = CheckContext(
         account_id=account_id,
@@ -54,9 +60,10 @@ def scan_account(session: Any | None = None, region: str = APPROVED_REGION) -> d
         session=aws_session,
         clients=clients,
     )
-    cis_mapping = yaml.safe_load(Path("config/cis-mapping.yaml").read_text(encoding="utf-8"))[
-        "mappings"
-    ]
+    mapping_path = Path(__file__).resolve().parents[1] / "config" / "cis-mapping.yaml"
+    mapping_config = yaml.safe_load(mapping_path.read_text(encoding="utf-8"))
+    cis_mapping = mapping_config["mappings"]
+    cis_metadata = mapping_config.get("cis_benchmark", {})
 
     for check_name, check in build_check_registry().items():
         try:
@@ -94,21 +101,35 @@ def scan_account(session: Any | None = None, region: str = APPROVED_REGION) -> d
 
     finding_records = []
     for item in findings:
-        record = item.to_dict()
+        record = item.to_dict(account_id=account_id, region=region)
+        legacy_cis_reference = cis_mapping.get(item.check_id)
         record.update(
             {
                 "account_id": account_id,
                 "region": region,
                 "scan_timestamp": started_at.isoformat(),
                 "status": "FINDING",
-                "cis_control": cis_mapping.get(item.check_id),
+                "cis_control": None,
+                "cis_mapping_status": ("UNVERIFIED" if legacy_cis_reference else "NOT_MAPPED"),
+                "legacy_cis_reference": legacy_cis_reference,
                 "disposition": "FINDING",
             }
         )
         finding_records.append(record)
 
+    risk = calculate_risk(findings)
+    security_summary = build_security_summary(
+        risk=risk,
+        findings=finding_records,
+        check_results=check_results,
+        account_id=account_id,
+        cis_mappings=cis_mapping,
+        cis_metadata=cis_metadata,
+        remediation_audit=remediation_audit,
+    )
+
     return {
-        "schema_version": "1.0",
+        "schema_version": "1.2",
         "tool": "AWS SentinelForge",
         "scan": {
             "account_id": account_id,
@@ -117,14 +138,17 @@ def scan_account(session: Any | None = None, region: str = APPROVED_REGION) -> d
             "completed_at": datetime.now(timezone.utc).isoformat(),
             "duration_seconds": round(monotonic() - started_clock, 3),
             "scope": [
-                "S3 account and bucket controls",
-                "EC2 in us-east-1",
-                "CloudTrail in us-east-1",
-                "IAM account password and active access-key posture",
+                "IAM policies, role trust, passwords and credential activity",
+                "S3 account and bucket access, encryption, versioning and policy controls",
+                "EC2 exposure, EBS volumes and snapshots",
+                "VPC routing and flow-log configuration",
+                "CloudTrail logging and integrity configuration",
+                "KMS key rotation and key-policy posture",
             ],
             "read_only": True,
         },
-        "risk": calculate_risk(findings),
+        "risk": risk,
         "check_results": check_results,
         "findings": finding_records,
+        "security_summary": security_summary,
     }

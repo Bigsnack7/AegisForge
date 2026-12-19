@@ -53,6 +53,7 @@ def write_jsonl(
             "scan": output["scan"],
             "risk": output["risk"],
             "check_results": output.get("check_results", []),
+            "security_summary": output.get("security_summary"),
             "exceptions": output.get("exceptions"),
         },
         *({"record_type": "finding", **finding} for finding in output["findings"]),

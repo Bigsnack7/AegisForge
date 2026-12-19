@@ -25,6 +25,8 @@
 - [Finding and severity model](#finding-and-severity-model)
 - [Exceptions and accepted risk](#exceptions-and-accepted-risk)
 - [Reporting and evidence](#reporting-and-evidence)
+- [Security dashboard](#security-dashboard)
+- [Threat detection and investigation](#threat-detection-and-investigation)
 - [Remediation design](#remediation-design)
 - [Live fixture method](#live-fixture-method)
 - [OIDC and CI/CD](#oidc-and-cicd)
@@ -59,7 +61,8 @@ The name was selected to communicate:
 The complete objective is to:
 
 1. scan selected AWS services with a read-only boto3 client;
-2. map findings to a transparent risk and gate policy;
+2. map findings to a transparent risk and gate policy, while explicitly
+   disclosing framework coverage and unverified mappings;
 3. emit JSON and JSONL evidence;
 4. perform only explicitly allowlisted, reversible remediation;
 5. preserve keyless GitHub Actions deployment and separate role boundaries;
@@ -70,11 +73,13 @@ Current implementation scope is intentionally bounded:
 
 | Domain | Implemented checks |
 |---|---|
-| IAM | Password policy; active access keys unused for 90+ days; local customer-managed wildcard/admin policies; credential-report support |
-| S3 | Account/bucket Public Access Block; bucket-policy public status; default encryption; versioning |
-| EC2/EBS | Public security-group ingress; public 22/3389 exposure context; unencrypted volumes; regional EBS default encryption |
-| CloudTrail | Missing/disabled trail; stopped logging; multi-region setting; log validation; KMS configuration |
-| Infrastructure | Terraform fmt/validate, Checkov, TFLint, Trivy config scan, Gitleaks |
+| IAM | Password baseline; inactive console passwords and access keys; long-lived active keys; attached managed/inline user, group, and role policy analysis; wildcard action/resource risk; selected privilege-escalation combinations; cross-account and wildcard role trust |
+| S3 | Account/bucket Public Access Block; public ACLs and bucket policies; explicit insecure-transport deny review; default encryption; versioning |
+| EC2/EBS | Internet-wide security-group ingress; public-addressed running instances; unencrypted volumes; public snapshots; regional default encryption |
+| VPC | Public IP assignment with an effective internet-gateway route; active VPC Flow Log delivery |
+| CloudTrail | Regional trail presence/logging; delivery errors; multi-region flag; log validation; KMS encryption; management-event selectors |
+| KMS | Eligible customer-managed symmetric-key rotation; wildcard-principal key-policy grants |
+| Infrastructure | Terraform fmt/validate, Checkov, TFLint, Trivy config scan, Gitleaks, pip-audit |
 
 The platform does not claim complete AWS coverage, CIS certification, real-time
 continuous monitoring, or proof that a workload is secure.
@@ -88,8 +93,9 @@ flowchart TB
 
   subgraph CI["GitHub Actions - Delivery Boundary"]
     direction LR
-    Static["Shift-left Gates<br/>fmt · validate · Ruff · pytest"]
-    ScanJob["Read-only Scan Workflow"]
+    Static["Static security gate<br/>fmt/validate · Checkov · TFLint · Trivy<br/>Gitleaks · pip-audit · Ruff/pytest · policy"]
+    ScanJob["Scheduled / manual posture scan<br/>masked report; no investigation"]
+    TerraformJob["Protected Terraform plan/apply/destroy"]
     RemediateJob["terraform-remediate Workflow<br/>manual · main · reviewed"]
   end
 
@@ -97,6 +103,7 @@ flowchart TB
     direction LR
     GitHubOIDC["GitHub IAM OIDC Provider"]
     ScanRole["Scan Role<br/>read-only"]
+    TerraformRole["Separate Terraform plan/apply/destroy roles"]
     RemediateRole["Remediation Role<br/>single-action allowlist"]
   end
 
@@ -108,7 +115,14 @@ flowchart TB
       Session["Boto3 Default Chain"]
       Wrapper["Read-only Operation Wrapper<br/>Get · List · Describe"]
       Registry["Modular Check Registry"]
-      Checks["IAM · S3 · EC2/EBS · CloudTrail"]
+      Checks["IAM · S3 · EC2/EBS · VPC · CloudTrail · KMS"]
+    end
+
+    subgraph Investigation["Threat investigation plane - read-only"]
+      direction LR
+      Investigator["investigate CLI<br/>CloudTrail + opt-in web access logs"]
+      Rules["Threat rules + source coverage"]
+      Timeline["Correlated timeline<br/>identity · IP · resources"]
     end
 
     subgraph Decision["Policy and Evidence Plane"]
@@ -116,8 +130,11 @@ flowchart TB
       Severity["Severity Policy"]
       Exceptions["Exception Policy<br/>expiry · owner · evidence"]
       Risk["Deduplication + Risk Engine"]
-      CIS["CIS AWS Foundations Mapping"]
-      Reports["JSON Report<br/>JSONL Audit"]
+      Framework["Framework summary<br/>CIS unverified · WA thematic · NIST unmapped"]
+      Reports["Scan JSON/JSONL<br/>Investigation JSON"]
+      LocalReports["Local reports<br/>full account ID"]
+      PublishedReports["--published CI reports<br/>masked account ID"]
+      Dashboard["Local FastAPI + SQLite dashboard<br/>loopback only; imports reports"]
     end
 
     subgraph Change["Guarded Remediation Plane"]
@@ -135,7 +152,10 @@ flowchart TB
     IAM["IAM"]
     S3["S3"]
     EC2["EC2 · EBS"]
+    VPC["VPC"]
     Trail["CloudTrail"]
+    KMS["KMS"]
+    WebLogs["CloudWatch Logs<br/>honeypot web access group"]
 
     subgraph Workload["FIRST AUDITED WORKLOAD · Terraform Honeypot Lab"]
       direction LR
@@ -145,20 +165,25 @@ flowchart TB
       Web["Linux EC2<br/>Flask web decoy"]
       WindowsSG["Windows security group<br/>TCP 3389 / optional 445 accepted risk"]
       Windows["Windows EC2<br/>RDP / optional SMB decoy"]
+      WebAgent["CloudWatch agent<br/>ships JSON access events"]
       CowrieSG -->|"attached to"| Cowrie
       WebSG -->|"attached to"| Web
       WindowsSG -->|"attached to"| Windows
+      Web -->|"writes access events"| WebAgent
     end
   end
 
   Operator -->|"review and dispatch"| Repo
   Repo --> Static
   Repo --> ScanJob
+  Repo --> TerraformJob
   Repo --> RemediateJob
 
   ScanJob -->|"id-token: write"| GitHubOIDC
   GitHubOIDC --> ScanRole
   ScanRole -->|"short-lived credentials"| Session
+  TerraformJob -->|"id-token: write"| GitHubOIDC
+  GitHubOIDC --> TerraformRole
 
   Session --> Wrapper
   Wrapper --> Registry
@@ -167,16 +192,30 @@ flowchart TB
   Checks --> IAM
   Checks --> S3
   Checks --> EC2
+  Checks --> VPC
   Checks --> CowrieSG
   Checks --> WebSG
   Checks --> WindowsSG
   Checks --> Trail
+  Checks --> KMS
+
+  Operator -->|"local CLI + short-lived credentials"| Investigator
+  Investigator -->|"LookupEvents"| Trail
+  Investigator -.->|"FilterLogEvents when explicitly requested"| WebLogs
+  WebAgent --> WebLogs
+  Investigator --> Rules
+  Rules --> Timeline
 
   Checks --> Risk
   Severity --> Risk
   Exceptions --> Risk
-  Risk --> CIS
-  CIS --> Reports
+  Risk --> Framework
+  Framework --> Reports
+  Timeline --> Reports
+  Reports --> LocalReports
+  Reports -->|"CI workflow uses --published"| PublishedReports
+  LocalReports -->|"explicit local import"| Dashboard
+  Dashboard -->|"SQLite + JSON/JSONL/CSV/HTML"| Operator
 
   Operator -->|"approve exact resource and action"| RemediateJob
   RemediateJob -->|"id-token: write"| GitHubOIDC
@@ -191,7 +230,10 @@ flowchart TB
   Verify --> Trail
   Verify --> Reports
 
-  Reports -->|"local or CI artifact"| Operator
+  TerraformRole -->|"approved infrastructure changes"| CowrieSG
+  TerraformRole --> WebSG
+  TerraformRole --> WindowsSG
+  TerraformRole --> WebLogs
 
   classDef boundary fill:#f8fafc,stroke:#64748b,stroke-width:2px,color:#0f172a
   classDef delivery fill:#eff6ff,stroke:#2563eb,stroke-width:2px,color:#172554
@@ -203,12 +245,12 @@ flowchart TB
   classDef workload fill:#fff1f2,stroke:#e11d48,stroke-width:2px,color:#881337
 
   class Operator,Repo boundary
-  class Static,ScanJob,RemediateJob delivery
-  class GitHubOIDC,ScanRole,RemediateRole trust
-  class Session,Wrapper,Registry,Checks discovery
-  class Severity,Exceptions,Risk,CIS,Reports policy
+  class Static,ScanJob,TerraformJob,RemediateJob delivery
+  class GitHubOIDC,ScanRole,TerraformRole,RemediateRole trust
+  class Session,Wrapper,Registry,Checks,Investigator,Rules,Timeline discovery
+  class Severity,Exceptions,Risk,Framework,Reports,LocalReports,PublishedReports,Dashboard policy
   class Validate,Rollback,Fix,Verify change
-  class STS,IAM,S3,EC2,Trail aws
+  class STS,IAM,S3,EC2,Trail,KMS,WebLogs aws
   class CowrieSG,Cowrie,WebSG,Web,WindowsSG,Windows workload
 
   style CI fill:#f8fafc,stroke:#94a3b8,stroke-width:1px
@@ -221,11 +263,13 @@ flowchart TB
 ```
 
 The honeypot decoys are the first audited workload, not separate products or
-scanner code. The scanner evaluates AWS posture (including their security
-groups); it does not claim to inspect the decoy applications themselves.
-Intentional listener exposure is recorded as accepted risk. This is the
-Terraform-defined architecture and does not assert that the workload is
-currently deployed.
+scanner code. Terraform deploys the decoys and CloudWatch agent configuration;
+the scanner evaluates AWS posture, including their security groups, but does
+not inspect application source or runtime internals. Investigation reads
+CloudTrail and, only when requested, the web access log group. The scheduled
+posture workflow does not invoke investigation. Dashboard imports are local and
+do not make AWS calls. The diagram is an intended architecture, not proof that
+the workload, role trust, IAM permissions, or log delivery is live.
 
 ### Design boundaries
 
@@ -234,7 +278,8 @@ currently deployed.
 - Remediation is never triggered by pull requests.
 - All mutation actions require exact resource/action confirmation.
 - Protected resources are denied rather than silently ignored.
-- Findings stay in local files or CI artifacts, not CloudWatch.
+- Findings and remediation audit output stay in local files or CI artifacts,
+  not CloudWatch; optional CloudWatch web access logs are an investigation input.
 - Account IDs are full in local reports and masked in published artifacts.
 
 ## Scanner design
@@ -250,14 +295,19 @@ The implemented check groups are:
 
 | Check ID | Required permissions or API family |
 |---|---|
-| `S3-POSTURE` | `s3:ListAllMyBuckets`, S3 control/bucket public-access and encryption/versioning/policy reads |
-| `EC2-EBS-POSTURE` | `ec2:DescribeSecurityGroups`, `ec2:DescribeVolumes`, `ec2:GetEbsEncryptionByDefault` |
-| `CLOUDTRAIL-POSTURE` | `cloudtrail:DescribeTrails`, `cloudtrail:GetTrailStatus`, `cloudtrail:GetTrail` |
-| `IAM-POSTURE` | password policy, user/key, credential-report, local-policy, and policy-version reads |
+| `S3-POSTURE` | bucket listing, account/bucket public-access, ACL, policy, encryption, and versioning reads |
+| `EC2-EBS-POSTURE` | security groups, instances, volumes, snapshots, snapshot attributes, and EBS encryption default |
+| `VPC-POSTURE` | VPCs, flow logs, subnets, and route tables |
+| `CLOUDTRAIL-POSTURE` | trail listing, trail status/configuration, and event selectors |
+| `IAM-POSTURE` | password policy, user keys and console use, attached and group-inherited managed/inline policies, role trust, and selected escalation combinations |
+| `KMS-POSTURE` | key listing/metadata, rotation status, and key policies |
 
-The scanner wrapper blocks AWS methods unless they begin with `Get*`, `List*`,
-or `Describe*`. Paginators must represent an allowed read operation. The only
-documented read wrapper exception is `GenerateCredentialReport`.
+The posture-scanner wrapper blocks AWS methods unless they begin with `Get*`,
+`List*`, or `Describe*`. The separate investigation path additionally permits
+CloudTrail `LookupEvents` and the explicitly requested CloudWatch Logs
+`FilterLogEvents` operation; both are read-only. Credential reports are not
+generated; the scanner uses read-only IAM user, key, policy, and role APIs
+instead.
 
 Every service-level API failure is represented as `ERROR` or `SKIPPED` in the
 check results. It does not silently pass, and it does not stop unrelated checks
@@ -275,15 +325,18 @@ Every finding includes:
 - description
 - severity
 - evidence
+- business impact
 - remediation
 - scan timestamp
 - account ID
 - region
 - status
-- optional CIS mapping
+- optional CIS AWS Foundations mapping
 
 Severity values are a single enum: `CRITICAL`, `HIGH`, `MEDIUM`, `LOW`, and
 `INFORMATIONAL`.
+The posture checks emit `CRITICAL`, `HIGH`, `MEDIUM`, or `LOW` findings; the
+legacy `INFORMATIONAL` policy level remains available to other integrations.
 
 The single policy source is [`config/severity-policy.yaml`](config/severity-policy.yaml):
 
@@ -305,9 +358,11 @@ Deduplication prevents one root cause with repeated output from receiving
 multiple independent scores. The score is a prioritization signal, not a
 probability or certification.
 
-CIS AWS Foundations mappings are in [`config/cis-mapping.yaml`](config/cis-mapping.yaml).
-A mapping is only stated where it has a defensible control relationship. No
-mapping is fabricated for a check that is outside a supported CIS control.
+The CIS references are in [`config/cis-mapping.yaml`](config/cis-mapping.yaml).
+The official CIS page lists AWS Foundations Benchmark 7.1.0, but the control
+text for that version was not verified for this implementation. Existing
+versionless references are therefore retained only as unverified legacy
+references; findings do not claim a CIS control mapping.
 
 ## Exceptions and accepted risk
 
@@ -322,14 +377,23 @@ entry requires:
 - `created_date`
 - `expires_at`
 - `evidence_link`
+- `approved_by`
+- `approval_reference` pointing to the GitHub pull request that approved it;
+  the approver must differ from the exception owner
 
 Exceptions:
 
 - expire no later than 90 days after creation;
 - fail the gate when malformed or expired;
+- do not suppress a finding unless the approver metadata is present and valid;
+- never suppress `CRITICAL` findings;
 - appear as `ACCEPTED_EXCEPTION`, never as silent suppression;
 - must name TCP 22/80/3389/445 intentional honeypot exposures separately;
 - do not assert that an intentionally exposed workload is secure.
+
+Run `python -m sentinelforge policy-check` to validate the severity policy and
+exception metadata without AWS credentials. GitHub Actions runs this check as a
+required stage before the aggregate security gate.
 
 ## Reporting and evidence
 
@@ -344,7 +408,29 @@ The local JSON report contains:
 - service check results;
 - exception violations;
 - gate result;
-- findings.
+- findings;
+- a security summary with coverage gaps, critical/high counts, IAM risk,
+  encryption, network exposure, logging assessment, framework mapping status,
+  and optional remediation-audit progress.
+
+The report labels the weighted risk value as an internal prioritization score,
+not a compliance score. `NO_FINDINGS_IN_ASSESSED_CHECKS` means only that checks
+which completed returned no findings; it does not mean compliant.
+
+Framework scope is disclosed separately:
+
+- **CIS AWS Foundations Benchmark 7.1.0:** no verified control mappings are
+  claimed; legacy versionless references are marked unverified.
+- **AWS Well-Architected Security Pillar:** service findings are grouped into
+  the four documented Security Pillar areas as an AegisForge thematic
+  crosswalk, not as evidence that all best practices pass.
+- **NIST CSF 2.0:** no categories or subcategories are asserted until an exact,
+  reviewed crosswalk is available.
+
+The report is not a certification or a full framework assessment. Provide
+`--remediation-audit <path>` to aggregate plan/apply/rollback outcomes from an
+operator-supplied JSONL audit file. Only entries with an exact full account-ID
+match are counted; the source file itself is not independently authenticated.
 
 ### JSONL audit report
 
@@ -360,6 +446,105 @@ The full account ID remains available in the local report for the operator.
 Reports do not include credentials, secret values, or raw sensitive AWS API
 responses.
 
+## Security dashboard
+
+The `dashboard` command runs a local FastAPI application backed by SQLite. It
+imports existing scan JSON, investigation JSON (CloudTrail plus optional
+honeypot CloudWatch Logs), and remediation JSONL records; it does not initiate
+AWS API calls or change AWS resources.
+
+```powershell
+python -m sentinelforge dashboard `
+  --scan-report sentinelforge-report.json `
+  --investigation-report sentinelforge-investigation.json `
+  --remediation-audit sentinelforge-remediation.jsonl
+```
+
+Repeat an import option to load more history, or start with no import options to
+open an existing database. The default database is
+`sentinelforge-dashboard.sqlite3` and is ignored by Git because it contains
+account and resource evidence. Import local reports with full 12-digit account
+IDs; published/masked reports are rejected or excluded rather than joined to
+the wrong account. The dashboard masks account IDs in its UI and displays
+evidence, findings, detected events, source names, investigation coverage and
+errors, a timeline of up to 50 events, compliance mapping status, and
+remediation history for the most recently scanned account. Scan reports,
+investigation reports, and remediation JSONL are joined by full account ID;
+masked reports are not joined. It provides latest-report exports in JSON,
+JSONL, CSV (findings), and self-contained HTML; CSV formula-leading cells are
+escaped to reduce spreadsheet formula-injection risk.
+
+Only loopback hosts (`127.0.0.1`, `::1`, or `localhost`) are accepted. There is
+no authentication, write API, external chart CDN, scan trigger, or remediation
+trigger. Do not expose the dashboard to a network. Its score is an internal
+prioritization metric, and its framework summary does not claim certification
+or full coverage.
+
+## Threat detection and investigation
+
+The `investigate` command reads regional CloudTrail Event History through the
+read-only `cloudtrail:LookupEvents` API and parses the returned CloudTrail event
+records. The default query is the previous 24 hours; explicit timezone-aware
+ISO-8601 start/end times are also supported. Queries are limited to the
+approved `us-east-1` Region and the 90-day Event History retention window.
+
+Implemented rules cover:
+
+| Rule | Detection |
+|---|---|
+| `AF-ROOT-001` | Root identity activity |
+| `AF-AUTH-001` / `AF-AUTH-002` / `AF-AUTH-003` | Denied API calls, failed console sign-ins, and failed API authentication |
+| `AF-IAM-001` / `AF-IAM-002` / `AF-IAM-003` | IAM policy/role changes, access-key creation, cross-account or federated role assumptions |
+| `AF-NET-001` | Security-group changes, with internet-wide ingress scored higher |
+| `AF-S3-001` | Bucket policy and ACL changes |
+| `AF-CT-001` | CloudTrail configuration changes, with stop/delete events scored critical |
+| `AF-WEB-001` | MEDIUM: Web honeypot honeytoken route probe (opt-in CloudWatch Logs) |
+| `AF-WEB-002` | HIGH: Web honeypot credential-submission flag (opt-in CloudWatch Logs) |
+| `AF-WEB-003` | HIGH: Three or more honeytoken probes from one IP within ten minutes |
+
+Detections include a stable event/rule-derived ID, severity, triage risk score,
+category, sanitized source evidence, and a recommended action. CloudWatch
+detections preserve access-log evidence after redaction; the honeypot logs
+credential field names and a submission boolean, not submitted values. Scores
+are prioritization heuristics, not probabilities. Role-assumption detection is
+limited to cross-account and federated assumptions; it does not learn a normal
+behavior baseline.
+
+The timeline is sorted chronologically and links adjacent events inside the
+configured time window when they share an identity, source IP, or resource.
+Reports include event-limit truncation and per-record parsing errors rather
+than treating incomplete analysis as a clean result. CloudTrail API errors
+surface as command failures. Requested CloudWatch API errors, truncation, and
+malformed records are reported as source coverage gaps and cause a nonzero CLI
+result. Sensitive evidence fields such as secrets, passwords, tokens, and
+authorization values are redacted.
+
+Run a CloudTrail investigation, optionally including the web honeypot's
+CloudWatch access log group:
+
+```powershell
+python -m sentinelforge investigate `
+  --region us-east-1 `
+  --lookback-hours 24 `
+  --honeypot-web-log-group /honeypot/dev/web/access `
+  --max-events 5000 `
+  --correlation-window-minutes 15 `
+  --json-out sentinelforge-investigation.json
+```
+
+CloudWatch ingestion is opt-in and accepts only a matching
+`/honeypot/<environment>/web/access` group. It paginates results, reports API
+denials and malformed events as coverage gaps, and joins web events to the
+timeline. Rules flag honeytoken probes, credential-submission attempts, and
+three or more probes from one IP within ten minutes. The scanner records
+credential-submission metadata, not submitted credential values.
+
+The GitHub OIDC scanner role grants `logs:FilterLogEvents` only for matching
+honeypot web access log groups in the configured region and account. This
+investigation does not query CloudTrail Lake, organization-wide multi-account
+events, or S3 data events. Each account and Region must be investigated
+separately.
+
 ## Remediation design
 
 Implemented reversible actions:
@@ -372,6 +557,8 @@ Implemented reversible actions:
 | Public SSH/RDP SG rule | Revoke only the matching public 22/3389 rule | Re-authorize the saved rule |
 | Weak IAM password policy | Apply `config/iam-password-policy.json` | Restore saved policy or delete if absent |
 | Active unused access key | Deactivate | Reactivate |
+| Risky IAM role managed-policy attachment | Detach only the named policy from an allowlisted role | Reattach the saved policy |
+| IAM role trust policy | Set an explicitly supplied JSON trust policy on an allowlisted role | Restore the saved policy only if the role has not drifted |
 | EBS default encryption off | Enable account-wide in `us-east-1` | Disable |
 | Stopped CloudTrail logging | Start only an explicitly approved fixture trail | Stop the fixture trail |
 
@@ -393,6 +580,39 @@ Protected resources include:
 - OIDC roles and provider;
 - any resource matching `exceptions.yaml`;
 - Terraform or provider protected resources.
+
+IAM role remediations require the exact role name in
+`SENTINELFORGE_REMEDIATION_IAM_ROLES`; Terraform's
+`sentinelforge_remediation_iam_role_names` variable defaults to an empty set and
+scopes the remediation role's IAM permissions to those role ARNs. The trust
+policy action accepts a local JSON policy file. Both actions are plan-only by
+default and require an operator reason, exact account/action confirmation, and
+a rollback file before applying. Trust-policy rollback refuses to overwrite a
+policy changed since the remediation. Its confirmation string includes the
+SHA-256 digest shown in the plan result, binding approval to the exact proposed
+trust policy; the rollback confirmation is stored with the saved original state.
+
+Example policy-attachment plan and apply (replace the values with a reviewed
+role, policy, account, and change reference):
+
+```powershell
+$env:SENTINELFORGE_REMEDIATION_IAM_ROLES = "application-role"
+python -m sentinelforge apply-action detach-iam-role-policy `
+  --mode plan `
+  --resource application-role `
+  --policy-arn arn:aws:iam::123456789012:policy/legacy-admin `
+  --expected-account 123456789012 `
+  --reason "Approved change request"
+
+python -m sentinelforge apply-action detach-iam-role-policy `
+  --mode apply `
+  --resource application-role `
+  --policy-arn arn:aws:iam::123456789012:policy/legacy-admin `
+  --expected-account 123456789012 `
+  --confirm-account 123456789012 `
+  --confirm-action DETACH_IAM_ROLE_POLICY:application-role:arn:aws:iam::123456789012:policy/legacy-admin `
+  --reason "Approved change request"
+```
 
 Buckets with a live website configuration require stronger dependency
 confirmation. No bucket, volume, key, policy, instance, or trail is deleted.
@@ -462,10 +682,13 @@ Current CI adds:
 - Checkov
 - TFLint
 - Trivy configuration scan
+- pip-audit dependency scan
 - Gitleaks
 - Ruff
-- pytest/unittest
+- pytest
+- AegisForge severity/exception policy validation
 - workflow contract tests
+- an aggregate required security-gate job
 
 Dockerfile scanning is not applicable unless a Dockerfile is added. Trivy `fs`
 scan scope is repository-based; a Dockerfile image scan is not run without a
@@ -482,11 +705,13 @@ Expected implementation cost: **$0**.
 - Do not assume Free Tier eligibility.
 - EC2, EBS, public IPv4, CloudWatch, S3, CloudTrail data events, KMS,
   optional security services, and data transfer may incur charges.
-- GuardDuty, Security Hub, AWS Config, and VPC Flow Logs stay off and are not
-  scanner dependencies.
+- GuardDuty, Security Hub, and AWS Config stay off and are not scanner
+  dependencies. The scanner reads VPC Flow Log configuration but does not enable
+  or provision flow logs; existing or newly enabled flow logs may incur charges.
 - NAT gateways, load balancers, RDS, extra EC2, and extra trails are not
   provisioned.
-- Findings stay local or in CI artifacts.
+- Findings and remediation audit output stay local or in CI artifacts;
+  optional CloudWatch web access logs are an investigation input.
 - The existing USD 5 budget is not a spending cap.
 - A separately approved USD 1 early-warning budget and forecasted-spend alert
   are recommended alongside the USD 5 budget.
@@ -507,7 +732,7 @@ Then wait for explicit operator approval.
 ### Offline
 
 ```powershell
-python -m pip install -e ".[dev]"
+python -m pip install -e ".[dev,dashboard]"
 python -m pytest tests/test_phase1_baseline.py -v
 python -m ruff check sentinelforge tests
 python -m unittest discover -s tests -v
@@ -529,7 +754,10 @@ python -m sentinelforge scan `
   --published
 ```
 
-The live STS call must be redacted and saved if it is used as evidence.
+Use `--published` only for shareable or CI artifacts that need the account ID
+masked. For local dashboard imports, omit it so the report retains the full
+account ID. The live STS call must be redacted and saved if it is used as
+evidence.
 
 ## Honeypot workload
 
@@ -580,9 +808,33 @@ reviewed and explicitly approved.
 - The live AWS STS and scanner identity are unverified.
 - Live fixture, permission-failure, remediation, rollback, and residue tests are open.
 - Historical evidence is point-in-time.
-- The scanner does not cover every AWS service.
-- The IAM unused-key check is heuristic and requires 90+ days; live `UseCase`
-  dependencies must be reviewed before deactivation.
+- The scanner covers the listed checks in the approved `us-east-1` region and
+  does not claim complete AWS or multi-region coverage. IAM and S3 are global
+  services; CloudTrail, EC2/EBS, VPC, and KMS checks are regional.
+- Web-honeypot ingestion is opt-in and reads only the selected
+  `/honeypot/<environment>/web/access` log group. Coverage depends on the
+  CloudWatch agent shipping events and on the caller's scoped
+  `logs:FilterLogEvents` permission; live delivery and permission behavior have
+  not been verified.
+- The investigation CLI queries CloudTrail Event History in one region at a
+  time for up to 90 days. It does not query CloudTrail Lake, organization-wide
+  events, or S3 data events; the dashboard is not a continuous-monitoring
+  service.
+- IAM credential inactivity is heuristic and uses a 90-day threshold; live
+  ownership and workload dependencies must be reviewed before deactivation.
+- IAM policy analysis includes attached managed/inline user, group, and role
+  policies, resource-scoped wildcard context, and selected permission-change
+  combinations. It does not calculate effective permissions across SCPs,
+  permission boundaries, session policies, resource policies, or every
+  condition combination. Reported escalation combinations are indicators for
+  review, not proof that every runtime precondition is met.
+- Cross-account role trust and active access-key age are posture indicators;
+  intentional vendor access and workload rotation requirements need owner
+  review. The scanner does not generate IAM credential reports or rotate keys.
+- Public instance addressing is a surface indicator, not proof of reachability;
+  routing and security-group controls still determine effective exposure.
+- VPC flow-log delivery assessment recognizes active flows and failed delivery
+  status; it does not validate destination retention, access policy, or cost.
 - CloudTrail KMS control review does not claim that SSE-S3 or no customer KMS
   key is necessarily insecure without account policy context.
 - EBS default encryption does not retroactively encrypt existing volumes.
@@ -597,14 +849,13 @@ reviewed and explicitly approved.
 
 | Evidence | Status |
 |---|---|
-| 24 SentinelForge unit tests | Passed offline |
-| 34 repository contract tests | Passed offline |
-| Ruff | Passed offline |
-| Terraform live-fixture validation | Passed offline |
-| Terraform OIDC validation | Passed offline |
-| Terraform formatting | Passed offline |
+| `python -m pytest -q` | 101 passed, 58 subtests passed offline |
+| Ruff on changed Python files | Passed offline |
+| Full Ruff run | Five pre-existing findings in untouched `terraform/tests` files |
+| `terraform -chdir=terraform validate` | Passed offline |
+| `terraform fmt -check -recursive` | Passed offline |
 | Historical honeypot CloudWatch screenshots | Point-in-time evidence only |
-| Live STS identity | Not tested — invalid local token |
+| Live STS identity | Attempted; `InvalidClientTokenId`; no valid identity evidence |
 | Live scanner | Not yet tested |
 | Live permission-denial behavior | Not yet tested |
 | Live fixture scan/fix/rollback | Not yet tested |
@@ -627,8 +878,10 @@ Current posture:
 | Finding schema and deduplication | Unit-tested | No live finding population |
 | JSON/JSONL and masking | Unit-tested | No live published artifact verification |
 | Read-only wrapper | Mock-tested | Mutation blocking tested offline; live role behavior open |
+| CloudTrail threat rules and correlated timeline | Unit-tested | No live CloudTrail query or alert-quality validation |
+| Honeypot CloudWatch log ingestion and timeline correlation | Unit-tested | No live log-group permission or telemetry validation |
 | Check registry | Unit-tested | Registration contract only |
-| IAM/S3/EC2/CloudTrail checks | Mock-tested or Not yet tested | AWS APIs implemented; live correctness and permission failures remain open |
+| IAM/S3/EC2/VPC/CloudTrail/KMS checks | Mock-tested or Not yet tested | AWS APIs implemented; live correctness and permission failures remain open |
 | S3 and general remediations | Mock-tested | No real-account apply/rollback proof |
 | EBS default encryption | Not yet tested | Account-wide setting requires live explicit approval |
 | CloudTrail logging | Not yet tested | Only an approved fixture trail may be live-tested |
@@ -662,7 +915,7 @@ Decisions:
 - Do not apply live fixtures without approval.
 - Keep AegisForge brand separate from the `sentinelforge` implementation package.
 - Keep findings and audit output out of CloudWatch.
-- Keep GuardDuty, Security Hub, AWS Config, and VPC Flow Logs independent and off.
+- Keep GuardDuty, Security Hub, and AWS Config independent and off; VPC Flow Logs are read-only scanner inputs and are not provisioned by this repo.
 - Use dedicated scan/remediation OIDC trust and environments.
 
 Open:

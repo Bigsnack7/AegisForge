@@ -11,6 +11,10 @@ on:
         description: 12-digit AWS account ID to verify before any change
         required: true
         type: string
+      reason:
+        description: Change ticket or operational reason for this remediation
+        required: true
+        type: string
       confirmation:
         description: Type APPLY S3 ENCRYPTION to authorize the change
         required: true
@@ -40,6 +44,7 @@ jobs:
       SENTINELFORGE_REMEDIATION_BUCKETS: ${{ vars.SENTINELFORGE_REMEDIATION_BUCKETS }}
       TARGET_BUCKET: ${{ inputs.bucket }}
       EXPECTED_ACCOUNT: ${{ inputs.expected_account }}
+      REASON: ${{ inputs.reason }}
       CONFIRMATION: ${{ inputs.confirmation }}
       CONFIRM_ACTION: ${{ inputs.confirm_action }}
       CONFIRM_DEPENDENCY: ${{ inputs.confirm_dependency }}
@@ -81,8 +86,10 @@ jobs:
             dependency_flag="--confirm-dependency"
           fi
           python -m sentinelforge remediate s3-default-encryption \
+            --mode apply \
             --bucket "$TARGET_BUCKET" \
             --expected-account "$EXPECTED_ACCOUNT" \
+            --reason "$REASON" \
             --confirm-account "$EXPECTED_ACCOUNT" \
             --confirm-bucket "$TARGET_BUCKET" \
             --confirm-action "$CONFIRM_ACTION" \

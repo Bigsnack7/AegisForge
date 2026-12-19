@@ -25,14 +25,18 @@ The implementation package is currently named `sentinelforge`; moving or renamin
 
 | Area | Implemented scope |
 |---|---|
-| IAM | Password policy, active access keys unused for 90+ days, local wildcard/admin policies, and credential-report support |
-| S3 | Public Access Block, bucket-policy public status, default encryption type, and versioning |
-| EC2/EBS | Internet ingress, public SSH/RDP exposure, unencrypted volumes, and account EBS default encryption |
-| CloudTrail | Missing/disabled trail, logging status, multi-region setting, log validation, and KMS configuration |
+| IAM | Password baseline, inactive and long-lived access keys, attached user/group/role policy analysis, scoped wildcard and administrator grants, selected privilege-escalation combinations, and cross-account or wildcard role trust |
+| S3 | Account/bucket Public Access Block, public ACLs/policies, insecure-transport policy, default encryption, and versioning |
+| EC2/EBS | Internet-wide security-group ingress, public-addressed instances, unencrypted volumes, public snapshots, and regional default encryption |
+| VPC | Publicly addressed subnets with internet-gateway routes and active flow-log delivery |
+| CloudTrail | Trail presence/logging, delivery errors, multi-region coverage, log validation, KMS encryption, and management-event selectors |
+| Threat detection | Read-only CloudTrail detections plus opt-in web-honeypot CloudWatch Logs detections, coverage reporting, and a correlated timeline |
+| KMS | Eligible customer-managed key rotation and wildcard-principal key policies |
 | Risk | CRITICAL/HIGH fail, MEDIUM warn, LOW/INFORMATIONAL report, with finding deduplication |
-| Reporting | Full local JSON/JSONL reports and masked CI artifacts |
+| Reporting | Scan JSON/JSONL and investigation JSON, internal posture summary, coverage gaps, framework-mapping status, and masked CI artifacts |
+| Dashboard | Loopback-only FastAPI + SQLite dashboard for imported scan, investigation, and remediation reports; shows source coverage and timeline |
 | Remediation | Dry-run-first reversible fixes with rollback capture, protected-resource deny-list, exact confirmations, and audit JSONL |
-| IaC/CI | Checkov, TFLint, Trivy config scan, Gitleaks, Terraform fmt/validate, Ruff, pytest/unittest |
+| IaC/CI | Checkov, TFLint, Trivy config scan, Gitleaks, pip-audit, Terraform fmt/validate, Ruff, pytest, and AegisForge policy enforcement |
 
 ## Two-tool security boundary
 
@@ -41,7 +45,27 @@ The implementation package is currently named `sentinelforge`; moving or renamin
 | Scanner | Dedicated read-only OIDC role or short-lived boto3-chain credentials | Never |
 | Remediator | Separate `terraform-remediate` role | Only the explicitly named, reversible action |
 
-The scanner is wrapped by an operation allowlist: only `Get*`, `List*`, `Describe*`, and paginators are permitted. `GenerateCredentialReport` is a separately documented read-only report-generation exception.
+The posture scanner is wrapped by an operation allowlist. It and the
+investigation command use read-only APIs only; investigation adds CloudTrail
+`LookupEvents` and, when explicitly requested, CloudWatch Logs
+`FilterLogEvents`. Neither generates credential reports or invokes AWS
+mutation APIs.
+
+Run a regional CloudTrail investigation, optionally including web-honeypot
+access telemetry, over the previous day:
+
+```powershell
+python -m sentinelforge investigate `
+  --region us-east-1 `
+  --lookback-hours 24 `
+  --honeypot-web-log-group /honeypot/dev/web/access `
+  --json-out sentinelforge-investigation.json
+```
+
+Event History is limited to 90 days per Region and does not include CloudTrail
+Lake queries or S3 data events. CloudWatch honeypot ingestion is opt-in and
+requires the exact access log-group name; requested-source errors and parsing
+gaps are reported rather than treated as an empty result.
 
 ## The first audited workload
 
@@ -70,13 +94,30 @@ Mock/unit tests prove code paths and error handling only. They do not prove AWS 
 
 ## Validation status
 
-- 24 SentinelForge unit tests and 34 repository contract tests passed in the latest offline run.
-- Ruff passed.
-- Terraform formatting and live-fixture/OIDC validation passed.
+- `python -m pytest -q`: 101 passed, 58 subtests passed.
+- Ruff passed for the changed Python files. The full Ruff run still reports five
+  pre-existing findings in untouched `terraform/tests` files.
+- `terraform fmt -check -recursive` and `terraform -chdir=terraform validate` passed.
 - The opt-in live-fixture Terraform root was not applied.
 - Live STS identity, permission-denial, fixture scan/remediation/rollback, post-teardown residue, and redacted AWS CLI evidence remain open.
 - Gitleaks pre-commit environment setup remains incomplete locally; its CI action is configured.
 - Checkov, TFLint, Trivy, and Gitleaks were not fully available in the local PATH and have not all been run locally.
+
+The scan report includes a security summary. It distinguishes
+`NO_FINDINGS_IN_ASSESSED_CHECKS` from compliance, labels incomplete checks,
+and reports framework mapping limitations. The existing CIS control references
+are legacy and versionless; the current CIS page lists Benchmark 7.1.0, but its
+control text has not been verified here, so no CIS control is asserted as
+mapped. AWS Well-Architected grouping is a thematic crosswalk, not a compliance
+attestation. NIST CSF 2.0 is reported as unmapped until an exact, reviewed
+crosswalk is available.
+
+Pass `--remediation-audit <path>` to include JSONL action counts for records
+whose full account ID exactly matches the scanned account:
+
+```powershell
+python -m sentinelforge scan --remediation-audit sentinelforge-remediation.jsonl
+```
 
 See [the technical guide](README-DETAILS.md#validation-status) for the feature matrix and current limitations.
 
@@ -99,15 +140,19 @@ Exceptions live in [`config/exceptions.yaml`](config/exceptions.yaml). Each entr
 - created date
 - expiry no more than 90 days later
 - evidence or design-document link
+- named approver and a GitHub pull-request approval reference
 
-Malformed or expired exceptions fail the gate. Accepted exceptions appear explicitly in reports as accepted risk.
+Malformed, expired, or unapproved exceptions fail the gate. Critical findings
+cannot be excepted; approved exceptions for other severities appear explicitly
+in reports as accepted risk. The offline policy validation command is
+`python -m sentinelforge policy-check`.
 
 ## Quick start
 
 No AWS credentials are required for the offline suite.
 
 ```powershell
-python -m pip install -e ".[dev]"
+python -m pip install -e ".[dev,dashboard]"
 python -m pytest tests/test_phase1_baseline.py -v
 python -m ruff check sentinelforge tests
 python -m unittest discover -s tests -v
@@ -117,12 +162,56 @@ terraform fmt -check -recursive
 
 Use the Python 3.12 environment that provides boto3 and the pinned dev dependencies.
 
-### Local CLI
+### Local security dashboard
 
-The scanner requires short-lived MFA-protected or OIDC credentials obtained through boto3's default credential chain:
+The dashboard reads only local report files and its SQLite database; it does not
+start AWS scans or perform remediation. Start it with imported JSON/JSONL
+reports (repeat an import option to add multiple reports):
 
 ```powershell
-python -m sentinelforge scan --region us-east-1 --exceptions config/exceptions.yaml --published
+python -m sentinelforge dashboard `
+  --scan-report sentinelforge-report.json `
+  --investigation-report sentinelforge-investigation.json `
+  --remediation-audit sentinelforge-remediation.jsonl
+```
+
+It binds to `127.0.0.1` by default, masks AWS account IDs in the UI, and serves
+read-only pages at `http://127.0.0.1:8000`. Only loopback binding is supported;
+do not expose this unauthenticated local dashboard to a network.
+The dashboard also provides latest-report exports in JSON, JSONL, CSV (findings),
+and self-contained HTML. CSV formula-leading cells are escaped.
+For dashboard imports, create scan and investigation reports locally without
+`--published`; those reports contain full account IDs and must remain private.
+The CI workflow continues to upload masked artifacts, which the dashboard
+intentionally rejects. The dashboard shows the latest scan and matching
+investigation for that account, including timeline entries and
+CloudWatch/CloudTrail coverage status and errors; it does not query AWS or
+perform remediation.
+
+To include the Terraform web honeypot's access telemetry in an investigation:
+
+```powershell
+python -m sentinelforge investigate --honeypot-web-log-group /honeypot/dev/web/access
+```
+
+This performs read-only CloudTrail and CloudWatch Logs queries. The GitHub OIDC
+scan role grants `logs:FilterLogEvents` only for matching honeypot web access
+log groups; the scheduled GitHub scan workflow runs posture scanning, not this
+investigation command. The investigation report can be imported into the local
+dashboard with `--investigation-report sentinelforge-investigation.json`.
+
+### Local CLI
+
+The scanner requires short-lived MFA-protected or OIDC credentials obtained
+through boto3's default credential chain. Omit `--published` for private local
+reports intended for the dashboard; the GitHub scan workflow sets it for
+masked artifacts:
+
+```powershell
+python -m sentinelforge scan `
+  --region us-east-1 `
+  --exceptions config/exceptions.yaml `
+  --json-out sentinelforge-report.json
 ```
 
 The remediator is dry-run by default:
@@ -133,6 +222,7 @@ python -m sentinelforge apply-action enable-s3-versioning `
   --resource approved-fixture-bucket `
   --expected-account 123456789012 `
   --confirm-account 123456789012 `
+  --reason "Approved change request" `
   --confirm-action ENABLE_S3_VERSIONING:approved-fixture-bucket
 ```
 
@@ -142,19 +232,40 @@ For live verification, use `--apply` only after exact resource/action approval. 
 
 ```mermaid
 flowchart LR
-  Operator["Operator / CI"]
-  OIDC["GitHub OIDC"]
-  ScannerRole["Read-only scan role"]
-  RemediatorRole["Guarded remediator role"]
-  Scanner["AegisForge scanner<br/>boto3 read wrapper"]
-  Policy["Severity / exception / CIS policy"]
-  Reports["JSON + JSONL reports"]
-  Remediator["Per-finding reversible remediator"]
-  Audit["Local or CI artifact audit"]
+  Operator["Operator"]
+  Repository["GitHub repository"]
 
-  subgraph AWS["AWS account / us-east-1"]
+  subgraph Actions["GitHub Actions"]
+    Static["Static security gate<br/>Terraform fmt/validate · Checkov · TFLint<br/>Trivy · Gitleaks · pip-audit · Ruff/pytest · policy"]
+    ScanWorkflow["Scheduled / manual posture scan<br/>publishes masked report"]
+    TerraformWorkflow["Reviewed Terraform plan/apply/destroy"]
+    RemediationWorkflow["Manually approved remediation"]
+  end
+
+  subgraph Trust["Separate OIDC roles"]
+    OIDC["GitHub IAM OIDC"]
+    ScannerRole["Read-only scanner role"]
+    TerraformRole["Terraform deployment role(s)"]
+    RemediatorRole["Restricted remediator role"]
+  end
+
+  subgraph Platform["AegisForge Python package: sentinelforge"]
+    Session["Scan workflow boto3 session<br/>short-lived credentials"]
+    Scanner["Posture scanner<br/>read-only wrapper + check registry"]
+    Investigator["Local investigation CLI<br/>boto3 default credential chain"]
+    Policy["Severity / exception / reporting policy"]
+    Reports["Scan JSON/JSONL<br/>Investigation JSON"]
+    LocalReports["Local full-account-ID reports"]
+    MaskedReports["Masked CI artifacts"]
+    Remediator["Plan / explicitly approved apply<br/>rollback capture + verification"]
+    Dashboard["Local dashboard<br/>FastAPI + SQLite · loopback only"]
+  end
+
+  subgraph AWS["AWS account / configured region"]
     Identity["STS / IAM"]
-    PostureResources["S3 / EC2 / EBS / CloudTrail"]
+    PostureResources["S3 / EC2 / EBS / VPC / CloudTrail / KMS"]
+    TrailEvents["CloudTrail Event History<br/>management events"]
+    WebLogs["CloudWatch Logs<br/>honeypot web access group"]
     subgraph HoneypotLab["FIRST AUDITED WORKLOAD · Terraform Honeypot Lab"]
       direction LR
       CowrieSG["Cowrie security group<br/>TCP 22 accepted risk"]
@@ -163,34 +274,58 @@ flowchart LR
       Web["Linux EC2 · Flask web decoy"]
       WindowsSG["Windows security group<br/>TCP 3389 / optional 445 accepted risk"]
       Windows["Windows EC2 · RDP / optional SMB"]
+      WebAgent["CloudWatch agent<br/>ships JSON access logs"]
       CowrieSG -->|"attached to"| Cowrie
       WebSG -->|"attached to"| Web
       WindowsSG -->|"attached to"| Windows
+      Web -->|"writes access events"| WebAgent
     end
   end
 
-  Operator --> OIDC
+  Repository --> Static
+  Repository --> ScanWorkflow
+  Repository --> TerraformWorkflow
+  Repository --> RemediationWorkflow
+  ScanWorkflow -->|"id-token: write"| OIDC
+  TerraformWorkflow -->|"id-token: write"| OIDC
+  RemediationWorkflow -->|"id-token: write"| OIDC
   OIDC --> ScannerRole
+  OIDC --> TerraformRole
   OIDC --> RemediatorRole
-  ScannerRole --> Scanner
+  ScannerRole -->|"short-lived credentials"| Session
+  Session --> Scanner
   Scanner --> Identity
   Scanner -->|"read-only posture checks"| PostureResources
   Scanner -->|"checks exposure configuration"| CowrieSG
   Scanner -->|"checks exposure configuration"| WebSG
   Scanner -->|"checks exposure configuration"| WindowsSG
+  Operator -->|"local CLI + short-lived credentials"| Investigator
+  Investigator -->|"LookupEvents"| TrailEvents
+  Investigator -.->|"FilterLogEvents only when requested"| WebLogs
+  WebAgent --> WebLogs
   Scanner --> Policy
+  Investigator --> Policy
   Policy --> Reports
-  Reports --> Audit
-  RemediatorRole --> Remediator
-  Remediator --> PostureResources
-  Remediator --> Audit
+  Reports -->|"local default"| LocalReports
+  Reports -->|"CI uses --published"| MaskedReports
+  LocalReports -->|"explicit local import"| Dashboard
+  Dashboard -->|"SQLite + JSON/JSONL/CSV/HTML exports"| Operator
+  TerraformRole -->|"approved infrastructure changes"| PostureResources
+  TerraformRole --> WebLogs
+  RemediationWorkflow --> Remediator
+  RemediatorRole -->|"short-lived credentials"| Remediator
+  Operator -->|"exact resource/action approval"| Remediator
+  Remediator -->|"allowlisted mutations only"| PostureResources
+  Remediator --> Reports
 ```
 
-The scanner and remediator do not share write credentials. The honeypots are
-the first audited workload; their intentional listener exposures are recorded
-as accepted risks, not remediation targets. The diagram shows the
-Terraform-defined architecture and does not assert that the workload is
-currently deployed.
+The posture scanner and investigator use read-only APIs; web-log ingestion is
+opt-in. Remediation and Terraform deployment use separate roles and require
+their respective approvals. Dashboard imports are local and do not call AWS.
+The scheduled scanner workflow does not automatically run investigations.
+The diagram shows intended Terraform-defined paths, not proof that resources,
+OIDC trust, permissions, or log delivery are currently live. Honeypot listener
+exposures are recorded as accepted risks, not proof that the workload is secure.
 
 ## Live fixture and teardown policy
 
@@ -220,7 +355,8 @@ No AWS resource was created for this repository evolution. The project expects *
 - Never assume Free Tier eligibility; verify the account Billing console.
 - No NAT gateway, load balancer, RDS, extra EC2, or extra CloudTrail trail is provisioned.
 - GuardDuty, Security Hub, AWS Config, and VPC Flow Logs remain off and are not dependencies.
-- Findings remain local or in CI artifacts, not CloudWatch.
+- Findings and remediation audit output remain local or in CI artifacts, not
+  CloudWatch; optional CloudWatch access logs are an investigation input.
 - Budget alerts do not cap spending.
 - Existing and recommended spend controls should include the USD 5 monthly budget plus a separately approved USD 1 early-warning budget and forecasted-spend alert.
 
@@ -256,7 +392,7 @@ AegisForge demonstrates:
 
 - AWS identity and least-privilege engineering
 - Modular boto3 security automation
-- CIS control mapping and transparent risk scoring
+- Transparent risk scoring and explicit framework-coverage limitations
 - Shift-left Terraform and Python CI/CD
 - Reversible remediation with protected-resource controls
 - OIDC deployment boundaries and environment review gates

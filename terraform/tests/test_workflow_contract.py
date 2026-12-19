@@ -1,4 +1,5 @@
 import hashlib
+import re
 import sys
 import tempfile
 import unittest
@@ -6,7 +7,6 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import verify_plan_provenance
-
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW_DIRECTORY = REPOSITORY_ROOT / ".github" / "workflows"
@@ -117,15 +117,23 @@ class WorkflowSecurityContractTests(unittest.TestCase):
             "terraform fmt -check -recursive",
             "checkov --directory terraform --framework terraform",
             "terraform -chdir=terraform validate",
-            "python -m unittest discover -s terraform/tests -v",
+            "python -m pytest terraform/tests -q",
+            "pip-audit --strict .",
+            "python -m sentinelforge policy-check",
         ):
             with self.subTest(check=required_check):
                 self.assertIn(required_check, contents)
 
     def test_apply_jobs_require_confirmation_and_use_saved_plan(self):
         expected = {
-            "terraform-apply.yml": ("inputs.confirmation == 'APPROVE'", "Apply the exact reviewed plan"),
-            "terraform-destroy-apply.yml": ("inputs.confirmation == 'DESTROY'", "Apply the exact reviewed destroy plan"),
+            "terraform-apply.yml": (
+                "inputs.confirmation == 'APPROVE'",
+                "Apply the exact reviewed plan",
+            ),
+            "terraform-destroy-apply.yml": (
+                "inputs.confirmation == 'DESTROY'",
+                "Apply the exact reviewed destroy plan",
+            ),
         }
         for name, required in expected.items():
             contents = self.read_workflow(name)
@@ -168,15 +176,13 @@ class WorkflowSecurityContractTests(unittest.TestCase):
         scan = self.read_workflow("sentinelforge-scan.yml")
         remediation = self.read_workflow("sentinelforge-remediate.yml")
         policy = (
-            REPOSITORY_ROOT
-            / "terraform"
-            / "github-oidc"
-            / "sentinelforge_oidc.tf"
+            REPOSITORY_ROOT / "terraform" / "github-oidc" / "sentinelforge_oidc.tf"
         ).read_text(encoding="utf-8")
 
         self.assertIn("environment: sentinelforge-scan", scan)
         self.assertIn("SENTINELFORGE_SCAN_ROLE_ARN", scan)
-        self.assertIn("--fail-on critical", scan)
+        self.assertIn("--exceptions config/exceptions.yaml", scan)
+        self.assertNotIn("--fail-on critical", scan)
         self.assertIn("environment: terraform-remediate", remediation)
         self.assertIn("SENTINELFORGE_REMEDIATOR_ROLE_ARN", remediation)
         self.assertIn("APPLY S3 ENCRYPTION", remediation)
@@ -184,6 +190,62 @@ class WorkflowSecurityContractTests(unittest.TestCase):
         self.assertIn("s3:PutEncryptionConfiguration", policy)
         self.assertIn("local.sentinelforge_remediation_bucket_arns", policy)
         self.assertIn("sentinelforge_remediation_bucket_names", policy)
+        self.assertIn("iam:UpdateAssumeRolePolicy", policy)
+        self.assertIn("iam:DetachRolePolicy", policy)
+        self.assertIn("local.sentinelforge_remediation_iam_role_arns", policy)
+
+        variables = (REPOSITORY_ROOT / "terraform" / "github-oidc" / "github_oidc.tf").read_text(
+            encoding="utf-8"
+        )
+        role_allowlist = variables.split(
+            'variable "sentinelforge_remediation_iam_role_names"', maxsplit=1
+        )[1].split("\nvariable ", maxsplit=1)[0]
+        self.assertIn("default     = []", role_allowlist)
+        self.assertIn(
+            "SENTINELFORGE_REMEDIATION_IAM_ROLES",
+            (REPOSITORY_ROOT / "sentinelforge" / "remediator.py").read_text(encoding="utf-8"),
+        )
+
+    def test_sentinelforge_scan_role_covers_read_only_check_permissions(self):
+        policy = (
+            REPOSITORY_ROOT / "terraform" / "github-oidc" / "sentinelforge_oidc.tf"
+        ).read_text(encoding="utf-8")
+        scan_policy = policy.split(
+            'data "aws_iam_policy_document" "sentinelforge_remediate"',
+            maxsplit=1,
+        )[0]
+        registry = (REPOSITORY_ROOT / "sentinelforge" / "checks" / "registry.py").read_text(
+            encoding="utf-8"
+        )
+        required_actions = set(
+            re.findall(
+                r'"((?:s3|ec2|cloudtrail|iam|kms|sts|logs):[A-Za-z0-9]+)"',
+                registry,
+            )
+        )
+        scanner_actions = set(
+            re.findall(
+                r'"((?:s3|ec2|cloudtrail|iam|kms|sts|logs):[A-Za-z0-9]+)"',
+                scan_policy,
+            )
+        )
+        self.assertTrue(required_actions)
+        self.assertTrue(required_actions.issubset(scanner_actions))
+        self.assertIn("cloudtrail:LookupEvents", scanner_actions)
+        self.assertTrue(
+            all(
+                action.split(":", maxsplit=1)[1].startswith(("Get", "List", "Describe"))
+                or action == "cloudtrail:LookupEvents"
+                or action == "logs:FilterLogEvents"
+                for action in scanner_actions
+            )
+        )
+        self.assertIn("logs:FilterLogEvents", scanner_actions)
+        self.assertRegex(
+            scan_policy,
+            r'arn:\$\{local\.partition\}:logs:\$\{local\.region\}:\$\{local\.acct\}:'
+            r'log-group:/honeypot/\*/web/access',
+        )
 
     def test_ci_includes_shift_left_security_tools(self):
         contents = self.read_workflow("terraform-ci.yml")
@@ -192,10 +254,20 @@ class WorkflowSecurityContractTests(unittest.TestCase):
             "tflint --recursive",
             "aquasecurity/trivy-action",
             "gitleaks/gitleaks-action",
+            "pip-audit --strict .",
+            "python -m sentinelforge policy-check",
             "terraform fmt -check -recursive",
+            "needs: [validate, policy, secrets]",
         ):
             with self.subTest(check=required_check):
                 self.assertIn(required_check, contents)
+
+    def test_static_security_gate_does_not_request_aws_oidc(self):
+        contents = self.read_workflow("terraform-ci.yml")
+        self.assertNotIn("id-token: write", contents)
+        scan = self.read_workflow("sentinelforge-scan.yml")
+        self.assertIn("id-token: write", scan)
+        self.assertIn("aws-actions/configure-aws-credentials@", scan)
 
     def test_sentinelforge_workflows_use_dedicated_environments_and_pinned_actions(self):
         scan = self.read_workflow("sentinelforge-scan.yml")
@@ -232,7 +304,7 @@ class WorkflowSecurityContractTests(unittest.TestCase):
         variables = (root / "variables.tf").read_text(encoding="utf-8")
         self.assertIn("enable_insecure_fixtures", variables)
         self.assertIn("enable_weak_password_policy", variables)
-        self.assertIn('default = false', variables)
+        self.assertIn("default = false", variables)
         self.assertIn("0.0.0.0/0", main)
         self.assertIn("Action", main)
         self.assertIn("aws_s3_bucket_public_access_block", main)

@@ -22,5 +22,6 @@ tfplan
 sentinelforge-report.json
 sentinelforge-audit.jsonl
 sentinelforge-remediation.jsonl
+sentinelforge-dashboard.sqlite3*
 /terraform/.local/
 !terraform/ssm/ssm-*.json
