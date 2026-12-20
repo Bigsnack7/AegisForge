@@ -30,6 +30,25 @@ turning every scan finding into an automatic AWS change. The scanner is
 read-only; remediation requires a separate, explicitly approved path. The
 project is offline-tested, but live AWS behavior is not yet verified.
 
+## Challenges encountered and how they were addressed
+
+- **Expected honeypot exposure looked like a security defect.** The scanner
+  reports exposed listeners, while expiring, owner-approved exceptions record
+  which exposures are intentional. Other findings remain visible.
+- **A scanner must not become an accidental change tool.** Scanning is read-only;
+  remediation uses a separate guarded path with dry-run, exact confirmations,
+  rollback capture, and audit records.
+- **Reports need to be useful without leaking account identity.** Local reports
+  retain full account IDs for accurate joins; published reports mask them, and
+  the dashboard masks IDs in its UI. Private S3 reports are treated as sensitive.
+- **Different scan workflows have different operational needs.** The dashboard
+  can import existing reports, optionally scan locally, or load a scheduled
+  Lambda report from S3; cloud scheduling is opt-in and disabled by default.
+- **Live AWS validation could not be completed.** The available AWS token was
+  rejected (`InvalidClientTokenId`), and Terraform provider initialization was
+  also blocked locally. Offline tests and formatting pass, but live identity,
+  deployment, permissions, and scan results remain open—not claimed as solved.
+
 ## Why AegisForge
 
 AegisForge separates posture discovery from change:

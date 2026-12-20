@@ -20,6 +20,7 @@
 
 - [Project identity](#project-identity)
 - [Problem solved and value](#problem-solved-and-value)
+- [Challenges encountered and responses](#challenges-encountered-and-responses)
 - [Objective and scope](#objective-and-scope)
 - [Architecture](#architecture)
 - [Scanner design](#scanner-design)
@@ -103,6 +104,21 @@ commercial CSPM, a guarantee against compromise, or a compliance
 certification. Its checks cover a limited service set and approved region.
 Offline tests validate code paths; live AWS identity, findings, permissions,
 and deployment remain unverified.
+
+## Challenges encountered and responses
+
+| Challenge | Response | Status |
+|---|---|---|
+| The honeypots intentionally expose SSH, HTTP, RDP, and optionally SMB, so a generic exposure finding can confuse expected decoy behavior with an unreviewed risk. | Keep exposure findings visible and use time-limited, owned, evidence-linked exceptions for approved resources; never blanket-ignore the listener checks. | Implemented and covered by offline tests; live workload behavior is unverified. |
+| A posture scanner with broad AWS visibility should not also have permission to change what it assesses. | Restrict scanner API operations to read-only calls, and isolate supported changes behind a separate remediator with dry-run defaults, exact resource/action confirmations, rollback capture, and audit records. | Implemented and mock-tested; live IAM boundaries and rollback are unverified. |
+| Reports need full account IDs for correct account-scoped joins, but publishing those IDs can expose account metadata. | Keep full IDs in private local reports and S3 objects; mask published artifacts and the dashboard display, and reject masked reports where full IDs are required for safe joins. | Implemented and tested offline; report storage/access controls still need live verification. |
+| A local dashboard, a manual CI scan, and scheduled cloud scans need different runtime and credential models. | Keep local live scanning explicitly opt-in, use the local boto3 credential chain for that path, and use a separate Lambda role plus private S3 storage for the optional scheduled path. Terraform leaves cloud scheduling disabled by default. | Implemented in code and Terraform; the cloud deployment has not been applied. |
+| Renaming the implementation from SentinelForge to AegisForge spans Python imports, CLI commands, packaging, workflows, Terraform state/resource names, and report paths. | Update those references together, add a Terraform `moved` declaration for the scanner module address, preserve explicit import options for older report/database paths, and document that external GitHub settings and existing bucket contents require operator review. | Code rename and offline contracts verified; no AWS migration was performed. |
+| Live account validation was needed to confirm real AWS permissions and behavior. | Keep the validation gate explicit, run local tests and formatting, and distinguish mocked/code evidence from live proof rather than reporting successful AWS validation. | Still open: the available credentials failed with `InvalidClientTokenId`; local Terraform provider initialization also could not finish because credentials were rejected and the archive provider was unavailable. |
+
+These responses improve repeatability and reduce operational risk, but they do
+not prove live AWS correctness. The live scan, deployment, permissions, and
+post-teardown checks remain outstanding.
 
 ### Package rename and upgrade
 
