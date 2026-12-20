@@ -9,6 +9,27 @@
 ![AWS](https://img.shields.io/badge/AWS-us--east--1-FF9900?logo=amazonaws&logoColor=white)
 ![Python](https://img.shields.io/badge/Python-3.12%2B-3776AB?logo=python&logoColor=white)
 
+## Problem solved and why it matters
+
+AWS security settings are spread across services such as IAM, S3, EC2, VPC,
+CloudTrail, and KMS. Reviewing them manually makes it easy to miss risky
+permissions, public exposure, or logging and encryption gaps. In this repository,
+there is an extra challenge: the honeypots intentionally expose selected ports,
+so a finding needs context rather than being silently ignored or treated as a
+failed deployment.
+
+AegisForge makes that review repeatable. It checks a defined set of AWS
+configurations, explains findings with evidence and risk levels, records
+approved exceptions for intentional honeypot exposure, and provides reports
+that can be reviewed locally or used in CI. Optional guarded remediation keeps
+changes separate from discovery.
+
+This matters because operators get a clearer, auditable view of what was
+checked, what needs attention, and what was intentionally accepted—without
+turning every scan finding into an automatic AWS change. The scanner is
+read-only; remediation requires a separate, explicitly approved path. The
+project is offline-tested, but live AWS behavior is not yet verified.
+
 ## Why AegisForge
 
 AegisForge separates posture discovery from change:

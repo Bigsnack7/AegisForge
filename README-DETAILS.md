@@ -19,6 +19,7 @@
 ## Contents
 
 - [Project identity](#project-identity)
+- [Problem solved and value](#problem-solved-and-value)
 - [Objective and scope](#objective-and-scope)
 - [Architecture](#architecture)
 - [Scanner design](#scanner-design)
@@ -56,6 +57,52 @@ The name was selected to communicate:
 - defense and posture management through “Aegis”;
 - repeatable infrastructure and DevSecOps through “Forge”;
 - AWS scope without claiming an official AWS product or certification.
+
+## Problem solved and value
+
+### The problem
+
+AWS posture is distributed across identity, storage, compute, networking,
+logging, and encryption services. A team may need to inspect IAM policies and
+trust relationships, S3 access controls, security-group exposure, CloudTrail
+coverage, KMS configuration, and more. Console-by-console reviews and
+one-off scripts tend to produce inconsistent results, weak evidence trails,
+and unclear prioritization.
+
+This repository's honeypots make that problem concrete. Public listeners on
+selected ports are part of the decoy design, but other weaknesses—such as
+overly broad permissions or missing protective settings—still need attention.
+Treating every finding as a failure would make the intended workload difficult
+to assess; ignoring all expected exposure would hide real risk.
+
+### What AegisForge adds
+
+- **Repeatable posture checks:** a boto3 scanner checks a documented, bounded
+  set of AWS services and reports per-check status and evidence.
+- **Risk and accepted-risk context:** findings are prioritized by policy, while
+  expiring, owned, evidence-linked exceptions document approved honeypot
+  exposure rather than suppressing findings invisibly.
+- **Usable evidence:** JSON/JSONL output, a local SQLite dashboard, optional
+  CloudTrail and honeypot-log investigation, and optional scheduled Lambda/S3
+  reporting help operators inspect findings over time.
+- **Safer change control:** discovery is read-only; supported remediations are
+  separate, dry-run-first, explicitly confirmed, reversible, and audited.
+- **Earlier feedback:** policy and infrastructure checks can run in CI before
+  Terraform changes are applied.
+
+### Why this design
+
+The read-only default reduces the chance that an assessment itself changes a
+workload. Splitting remediation into a separate permission boundary means a
+scanner credential cannot silently fix or alter the resources it inspects.
+Explicit findings, coverage gaps, exceptions, and evidence also help reviewers
+decide what to do instead of presenting a single unexplained “secure” score.
+
+This is a focused security-assessment and workflow project, not a complete
+commercial CSPM, a guarantee against compromise, or a compliance
+certification. Its checks cover a limited service set and approved region.
+Offline tests validate code paths; live AWS identity, findings, permissions,
+and deployment remain unverified.
 
 ### Package rename and upgrade
 
