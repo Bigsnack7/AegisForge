@@ -7,14 +7,18 @@ import json
 import math
 import re
 import sqlite3
+import threading
 from collections import Counter
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from importlib.resources import files
 from pathlib import Path
 from typing import Any, Callable, Generator
+from urllib.parse import urlsplit
 
-from fastapi import FastAPI, HTTPException
+import yaml
+from botocore.exceptions import BotoCoreError, ClientError
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 
 from sentinelforge.reporting import mask_account_id, published_report
@@ -184,6 +188,26 @@ def load_json_report(report_path: str | Path) -> dict[str, Any]:
         raise ValueError(f"Invalid JSON report {path}: {error.msg}") from error
     if not isinstance(value, dict):
         raise ValueError(f"JSON report {path} must contain an object.")
+    return value
+
+
+def load_s3_json_report(
+    bucket: str,
+    key: str,
+    session: Any | None = None,
+) -> dict[str, Any]:
+    """Download one private S3 JSON report without exposing or persisting AWS credentials."""
+    import boto3
+
+    aws_session = session or boto3.Session()
+    response = aws_session.client("s3").get_object(Bucket=bucket, Key=key)
+    body = response["Body"].read()
+    try:
+        value = json.loads(body.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise ValueError(f"Invalid JSON report s3://{bucket}/{key}: {error}") from error
+    if not isinstance(value, dict):
+        raise ValueError(f"JSON report s3://{bucket}/{key} must contain an object.")
     return value
 
 
@@ -911,8 +935,12 @@ Coverage gaps: {escaped(len(posture.get("coverage_gaps", [])))}</p></section>
 </body></html>"""
 
 
-def create_app(database_path: str | Path = "sentinelforge-dashboard.sqlite3") -> FastAPI:
+def create_app(
+    database_path: str | Path = "sentinelforge-dashboard.sqlite3",
+    enable_live_scan: bool = False,
+) -> FastAPI:
     database = initialize_database(database_path)
+    scan_lock = threading.Lock()
     app = FastAPI(
         title="AegisForge Security Dashboard",
         docs_url=None,
@@ -935,7 +963,12 @@ def create_app(database_path: str | Path = "sentinelforge-dashboard.sqlite3") ->
 
     @app.get("/", response_class=HTMLResponse)
     def dashboard_page() -> str:
-        return DASHBOARD_HTML
+        enabled = "true" if enable_live_scan else "false"
+        return DASHBOARD_HTML.replace(
+            'data-live-scan-enabled="false"',
+            f'data-live-scan-enabled="{enabled}"',
+            1,
+        )
 
     @app.get("/dashboard.css")
     def dashboard_styles() -> Response:
@@ -948,6 +981,36 @@ def create_app(database_path: str | Path = "sentinelforge-dashboard.sqlite3") ->
     @app.get("/api/dashboard")
     def dashboard_data() -> dict[str, Any]:
         return _dashboard_payload(database)
+
+    @app.post("/api/scan")
+    def run_live_scan(request: Request) -> dict[str, Any]:
+        if not enable_live_scan:
+            raise HTTPException(status_code=404, detail="Live scanning is not enabled.")
+        _validate_same_origin_scan_request(request)
+        if not scan_lock.acquire(blocking=False):
+            raise HTTPException(status_code=409, detail="A live scan is already running.")
+        try:
+            from sentinelforge.exceptions import apply_exceptions
+            from sentinelforge.scanner import APPROVED_REGION, scan_account
+
+            report = scan_account(region=APPROVED_REGION)
+            exceptions_path = Path(__file__).resolve().parents[1] / "config" / "exceptions.yaml"
+            apply_exceptions(report, exceptions_path)
+            result = import_scan_report(database, report)
+            return {
+                "status": "ok",
+                "findings": result["findings"],
+                "risk_score": report.get("risk", {}).get("score"),
+                "account_id": mask_account_id(result["account_id"]),
+                "region": result["region"],
+            }
+        except (BotoCoreError, ClientError, OSError, ValueError, yaml.YAMLError) as error:
+            raise HTTPException(
+                status_code=502,
+                detail=f"Live AWS scan failed: {error}",
+            ) from error
+        finally:
+            scan_lock.release()
 
     @app.get("/exports/latest.json")
     def export_json() -> JSONResponse:
@@ -1049,6 +1112,50 @@ def validate_loopback_host(host: str) -> None:
         raise ValueError("The dashboard only supports localhost/loopback binding.") from error
     if not address.is_loopback:
         raise ValueError("The dashboard only supports localhost/loopback binding.")
+
+
+def _validate_same_origin_scan_request(request: Request) -> None:
+    host = request.headers.get("host", "")
+    origin = request.headers.get("origin", "")
+    fetch_site = request.headers.get("sec-fetch-site")
+    if not host or not origin or fetch_site not in (None, "same-origin", "none"):
+        raise HTTPException(status_code=403, detail="Live scans require a same-origin request.")
+
+    parsed_host = urlsplit(f"//{host}")
+    parsed_origin = urlsplit(origin)
+    try:
+        if not parsed_host.hostname:
+            raise ValueError
+        validate_loopback_host(parsed_host.hostname)
+        expected_port = parsed_host.port
+        origin_port = parsed_origin.port
+    except ValueError as error:
+        raise HTTPException(
+            status_code=403,
+            detail="Live scans are limited to loopback.",
+        ) from error
+
+    if (
+        parsed_origin.scheme != request.url.scheme
+        or parsed_origin.hostname is None
+        or parsed_origin.hostname.casefold() != parsed_host.hostname.casefold()
+        or origin_port != expected_port
+        or parsed_origin.path not in ("", "/")
+        or parsed_origin.query
+        or parsed_origin.fragment
+        or parsed_origin.username
+        or parsed_origin.password
+    ):
+        raise HTTPException(status_code=403, detail="Live scans require a same-origin request.")
+
+    client_host = request.client.host if request.client else ""
+    try:
+        validate_loopback_host(client_host)
+    except ValueError as error:
+        raise HTTPException(
+            status_code=403,
+            detail="Live scans are limited to loopback.",
+        ) from error
 
 
 def run_server(app: FastAPI, host: str, port: int) -> None:

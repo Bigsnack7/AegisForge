@@ -40,6 +40,21 @@ variable "cowrie_version" { type = string }
 variable "flask_version" { type = string }
 variable "enable_ssm_management" { type = bool }
 
+variable "enable_cloud_scanner" {
+  type    = bool
+  default = false
+}
+
+variable "cloud_scanner_schedule" {
+  type    = string
+  default = "rate(1 hour)"
+}
+
+variable "cloud_scanner_report_retention_days" {
+  type    = number
+  default = 90
+}
+
 variable "query_definitions" {
   description = "Version-controlled CloudWatch Logs Insights queries."
   type = map(object({

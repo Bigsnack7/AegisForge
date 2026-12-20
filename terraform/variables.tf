@@ -257,3 +257,31 @@ variable "audit_log_retention_days" {
     error_message = "audit_log_retention_days must be between 30 and 3650."
   }
 }
+
+variable "enable_cloud_scanner" {
+  description = "Deploy the scheduled read-only SentinelForge Lambda scanner and private report bucket."
+  type        = bool
+  default     = false
+}
+
+variable "cloud_scanner_schedule" {
+  description = "EventBridge schedule expression for the cloud-native posture scanner."
+  type        = string
+  default     = "rate(1 hour)"
+
+  validation {
+    condition     = can(regex("^(rate\\([0-9]+ (minute|minutes|hour|hours|day|days)\\)|cron\\(.+\\))$", var.cloud_scanner_schedule))
+    error_message = "cloud_scanner_schedule must be a valid EventBridge rate() or cron() expression."
+  }
+}
+
+variable "cloud_scanner_report_retention_days" {
+  description = "Lifecycle retention for dated and latest SentinelForge S3 reports."
+  type        = number
+  default     = 90
+
+  validation {
+    condition     = var.cloud_scanner_report_retention_days >= 1 && var.cloud_scanner_report_retention_days <= 3653
+    error_message = "cloud_scanner_report_retention_days must be between 1 and 3653."
+  }
+}

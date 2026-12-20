@@ -6,6 +6,9 @@ import unittest
 from contextlib import redirect_stderr
 from copy import deepcopy
 from pathlib import Path
+from unittest.mock import patch
+
+from fastapi import HTTPException, Request
 
 from sentinelforge.cli import main
 from sentinelforge.dashboard import (
@@ -127,6 +130,83 @@ def investigation_report():
 
 
 class DashboardTests(unittest.TestCase):
+    def test_live_scan_is_opt_in_and_imports_read_only_scan_result(self):
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "dashboard.sqlite3"
+            disabled_app = create_app(database)
+            page_endpoint = next(
+                route.endpoint for route in disabled_app.routes if route.path == "/"
+            )
+            self.assertIn('data-live-scan-enabled="false"', page_endpoint())
+
+            app = create_app(database, enable_live_scan=True)
+            page_endpoint = next(route.endpoint for route in app.routes if route.path == "/")
+            scan_endpoint = next(
+                route.endpoint for route in app.routes if route.path == "/api/scan"
+            )
+            self.assertIn('data-live-scan-enabled="true"', page_endpoint())
+            request = Request(
+                {
+                    "type": "http",
+                    "method": "POST",
+                    "scheme": "http",
+                    "path": "/api/scan",
+                    "query_string": b"",
+                    "headers": [
+                        (b"host", b"127.0.0.1:8000"),
+                        (b"origin", b"http://127.0.0.1:8000"),
+                        (b"sec-fetch-site", b"same-origin"),
+                    ],
+                    "client": ("127.0.0.1", 54321),
+                    "server": ("127.0.0.1", 8000),
+                }
+            )
+            report = scan_report()
+            for finding in report["findings"]:
+                finding["disposition"] = "FINDING"
+            with patch("sentinelforge.scanner.scan_account", return_value=report) as scan:
+                result = scan_endpoint(request)
+
+            scan.assert_called_once_with(region="us-east-1")
+
+            self.assertEqual("ok", result["status"])
+            self.assertEqual(2, result["findings"])
+            self.assertEqual("1234****9012", result["account_id"])
+            data_endpoint = next(
+                route.endpoint
+                for route in app.routes
+                if route.path == "/api/dashboard"
+            )
+            self.assertEqual(
+                "2026-12-19T10:00:00+00:00",
+                data_endpoint()["latest_scan"]["started_at"],
+            )
+
+    def test_live_scan_rejects_cross_origin_requests(self):
+        with tempfile.TemporaryDirectory() as directory:
+            app = create_app(Path(directory) / "dashboard.sqlite3", enable_live_scan=True)
+            endpoint = next(route.endpoint for route in app.routes if route.path == "/api/scan")
+            request = Request(
+                {
+                    "type": "http",
+                    "method": "POST",
+                    "scheme": "http",
+                    "path": "/api/scan",
+                    "query_string": b"",
+                    "headers": [
+                        (b"host", b"127.0.0.1:8000"),
+                        (b"origin", b"http://attacker.example"),
+                        (b"sec-fetch-site", b"cross-site"),
+                    ],
+                    "client": ("127.0.0.1", 54321),
+                    "server": ("127.0.0.1", 8000),
+                }
+            )
+            with self.assertRaises(HTTPException) as error:
+                endpoint(request)
+
+        self.assertEqual(403, error.exception.status_code)
+
     def test_imports_reports_and_serves_account_scoped_dashboard_data(self):
         with tempfile.TemporaryDirectory() as directory:
             database = Path(directory) / "dashboard.sqlite3"

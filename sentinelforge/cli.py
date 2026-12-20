@@ -158,6 +158,7 @@ def _dashboard_command(args: argparse.Namespace) -> int:
             import_remediation_audit_file,
             import_scan_report,
             load_json_report,
+            load_s3_json_report,
             run_server,
             validate_loopback_host,
         )
@@ -173,6 +174,20 @@ def _dashboard_command(args: argparse.Namespace) -> int:
         raise ValueError("Dashboard port must be between 1 and 65535.")
     database = Path(args.database).expanduser().resolve()
     imports = []
+    s3_scan_reports = []
+    if args.s3_bucket:
+        s3_scan_reports.append((args.s3_bucket, args.s3_key))
+    for bucket, key in s3_scan_reports:
+        report = load_s3_json_report(bucket, key)
+        result = import_scan_report(database, report)
+        imports.append(
+            {
+                "type": "scan",
+                "source": f"s3://{bucket}/{key}",
+                "inserted": result["inserted"],
+                "findings": result["findings"],
+            }
+        )
     for report_path in args.scan_report:
         result = import_scan_report(database, load_json_report(report_path))
         imports.append(
@@ -203,7 +218,7 @@ def _dashboard_command(args: argparse.Namespace) -> int:
             }
         )
 
-    app = create_app(database)
+    app = create_app(database, enable_live_scan=args.enable_live_scan)
     print(
         json.dumps(
             {
@@ -510,6 +525,21 @@ def build_parser() -> argparse.ArgumentParser:
         default=[],
         metavar="JSONL",
         help="Import local remediation audit records; repeatable.",
+    )
+    dashboard.add_argument(
+        "--s3-bucket",
+        default=None,
+        help="Read the latest scan report from this private S3 bucket.",
+    )
+    dashboard.add_argument(
+        "--s3-key",
+        default="sentinelforge/latest.json",
+        help="Object key for --s3-bucket.",
+    )
+    dashboard.add_argument(
+        "--enable-live-scan",
+        action="store_true",
+        help="Show the local read-only AWS scan button (uses this process's AWS credentials).",
     )
     dashboard.set_defaults(handler=_dashboard_command)
 

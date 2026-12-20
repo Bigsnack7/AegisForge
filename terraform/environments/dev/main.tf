@@ -117,3 +117,13 @@ module "security" {
   )
   instance_ids = local.instance_ids
 }
+
+module "sentinelforge" {
+  source = "../../modules/sentinelforge"
+
+  name_prefix           = local.name_prefix
+  aws_region            = var.aws_region
+  enabled               = var.enable_cloud_scanner
+  schedule_expression   = var.cloud_scanner_schedule
+  report_retention_days = var.cloud_scanner_report_retention_days
+}

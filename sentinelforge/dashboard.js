@@ -9,6 +9,7 @@ const colors = {
   INFORMATIONAL: "#baa3ff"
 };
 const app = document.getElementById("app");
+const liveScanEnabled = app.dataset.liveScanEnabled === "true";
 
 app.innerHTML = `
   <div class="shell">
@@ -25,7 +26,7 @@ app.innerHTML = `
         <a href="#coverage-section">Coverage</a>
         <a href="#history-section">History</a>
       </nav>
-      <div class="sidebar-note"><b>LOCAL REPORT VIEWER</b><br>Imported evidence only. No AWS calls or remediation are performed here.</div>
+      <div class="sidebar-note"><b>LOCAL DASHBOARD</b><br>Live scans are read-only and optional. This dashboard never performs remediation.</div>
     </aside>
     <div class="content">
       <header class="topbar">
@@ -36,10 +37,11 @@ app.innerHTML = `
         </div>
         <div class="top-actions">
           <span class="connection"><i aria-hidden="true"></i>Local dashboard</span>
+          <button id="run-scan" type="button" hidden>Run AWS scan</button>
           <button id="refresh" type="button">Refresh data</button>
         </div>
       </header>
-      <div class="notice"><b>Privacy &amp; scope</b><span>Data is read from local reports and SQLite. Account IDs are masked. This dashboard does not query AWS or perform remediation; keep it bound to loopback.</span></div>
+      <div class="notice"><b>Privacy &amp; scope</b><span>Reports are stored in local SQLite and account IDs are masked. When enabled, a manual scan uses your local AWS credential chain for read-only API calls. Keep the dashboard bound to loopback; it never performs remediation.</span></div>
       <p id="message" class="muted" aria-live="polite">Loading dashboard...</p>
       <section id="no-data" class="empty-state" hidden aria-live="polite">
         <div><strong>No local reports loaded</strong><p>The dashboard displays reports supplied when its backend starts. This page does not upload files, scan AWS, or show demo data.</p></div>
@@ -412,7 +414,7 @@ function renderHistory(scans) {
   });
 }
 
-async function refresh() {
+async function refresh(successMessage) {
   const message = document.getElementById("message");
   const refreshButton = document.getElementById("refresh");
   message.className = "muted";
@@ -430,13 +432,13 @@ async function refresh() {
     const hasData = Boolean(data.has_data);
     document.getElementById("no-data").hidden = hasData;
     document.getElementById("exports").hidden = !hasScan;
-    message.textContent = hasScan
+    message.textContent = successMessage || (hasScan
       ? "Latest imported scan · " + scan.account_id
       : data.threats.status === "AVAILABLE"
         ? "Investigation report loaded · " + data.threats.count + " detections"
         : data.remediations.status === "AVAILABLE"
           ? "Remediation audit loaded · " + data.remediations.count + " records"
-          : "No local report data is available.";
+          : "No local report data is available.");
     setText("refreshed-at", "Dashboard refreshed " + new Date().toLocaleString());
     setText("footer-status", hasData ? "Imported report data loaded locally" : "No report data loaded");
     if (scan) {
@@ -480,6 +482,39 @@ async function refresh() {
   }
 }
 
+async function runLiveScan() {
+  const button = document.getElementById("run-scan");
+  const message = document.getElementById("message");
+  if (!window.confirm(
+    "Run a read-only AWS posture scan using the credentials available to this process?"
+  )) return;
+
+  button.disabled = true;
+  message.className = "muted";
+  message.textContent = "Scanning AWS resources... This can take a few minutes.";
+  try {
+    const response = await fetch("/api/scan", {
+      method: "POST",
+      headers: {"Accept": "application/json"},
+      cache: "no-store"
+    });
+    const result = await response.json();
+    if (!response.ok) {
+      throw new Error(result.detail || "AWS scan failed with HTTP " + response.status);
+    }
+    await refresh(
+      "Scan complete · " + result.findings + " finding(s) · account " + result.account_id
+    );
+  } catch (error) {
+    message.className = "error";
+    message.textContent = error instanceof Error ? error.message : "Unable to run AWS scan";
+  } finally {
+    button.disabled = false;
+  }
+}
+
+document.getElementById("run-scan").hidden = !liveScanEnabled;
+document.getElementById("run-scan").addEventListener("click", runLiveScan);
 document.getElementById("refresh").addEventListener("click", refresh);
 document.getElementById("finding-search").addEventListener("input", filterFindings);
 document.getElementById("severity-filter").addEventListener("change", filterFindings);

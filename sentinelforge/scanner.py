@@ -4,7 +4,6 @@ from time import monotonic
 from typing import Any
 
 import boto3
-import yaml
 from botocore.exceptions import ClientError
 
 from sentinelforge.aws_readonly import ReadOnlyAWSClient
@@ -60,8 +59,16 @@ def scan_account(
         session=aws_session,
         clients=clients,
     )
-    mapping_path = Path(__file__).resolve().parents[1] / "config" / "cis-mapping.yaml"
-    mapping_config = yaml.safe_load(mapping_path.read_text(encoding="utf-8"))
+    mapping_path = Path(__file__).resolve().parents[1] / "config" / "cis-mapping.json"
+    if mapping_path.is_file():
+        import json
+
+        mapping_config = json.loads(mapping_path.read_text(encoding="utf-8"))
+    else:
+        import yaml
+
+        yaml_path = mapping_path.with_suffix(".yaml")
+        mapping_config = yaml.safe_load(yaml_path.read_text(encoding="utf-8"))
     cis_mapping = mapping_config["mappings"]
     cis_metadata = mapping_config.get("cis_benchmark", {})
 

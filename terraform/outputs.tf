@@ -32,3 +32,18 @@ output "cloudtrail_bucket_name" {
   description = "Private S3 bucket receiving CloudTrail management events."
   value       = module.dev.cloudtrail_bucket_name
 }
+
+output "sentinelforge_reports_bucket_name" {
+  description = "Private S3 bucket containing scheduled SentinelForge scan reports."
+  value       = module.dev.sentinelforge_reports_bucket_name
+}
+
+output "sentinelforge_scanner_function_name" {
+  description = "Read-only Lambda function running scheduled posture scans."
+  value       = module.dev.sentinelforge_scanner_function_name
+}
+
+output "sentinelforge_latest_report_key" {
+  description = "S3 key containing the latest full-account-ID scan report."
+  value       = module.dev.sentinelforge_latest_report_key
+}

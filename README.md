@@ -164,9 +164,9 @@ Use the Python 3.12 environment that provides boto3 and the pinned dev dependenc
 
 ### Local security dashboard
 
-The dashboard reads only local report files and its SQLite database; it does not
-start AWS scans or perform remediation. Start it with imported JSON/JSONL
-reports (repeat an import option to add multiple reports):
+By default, the dashboard reads imported local report files and its SQLite
+database without contacting AWS. Start it with imported JSON/JSONL reports
+(repeat an import option to add multiple reports):
 
 ```powershell
 python -m sentinelforge dashboard `
@@ -180,13 +180,25 @@ read-only pages at `http://127.0.0.1:8000`. Only loopback binding is supported;
 do not expose this unauthenticated local dashboard to a network.
 The dashboard also provides latest-report exports in JSON, JSONL, CSV (findings),
 and self-contained HTML. CSV formula-leading cells are escaped.
+To show the **Run AWS scan** button, explicitly enable local live scanning:
+
+```powershell
+python -m sentinelforge dashboard --enable-live-scan
+```
+
+Clicking the button uses the process's normal boto3 credential chain and invokes
+the read-only scanner for `us-east-1`; the report is imported into the dashboard
+SQLite database, then the page refreshes. The button is hidden unless explicitly
+enabled, and the scan endpoint rejects non-loopback and cross-origin requests.
+No credentials are sent to the browser and no remediation is performed.
+
 For dashboard imports, create scan and investigation reports locally without
 `--published`; those reports contain full account IDs and must remain private.
 The CI workflow continues to upload masked artifacts, which the dashboard
 intentionally rejects. The dashboard shows the latest scan and matching
 investigation for that account, including timeline entries and
 CloudWatch/CloudTrail coverage status and errors; it does not query AWS or
-perform remediation.
+perform remediation unless the local scan button is enabled and used.
 
 To include the Terraform web honeypot's access telemetry in an investigation:
 
@@ -326,6 +338,32 @@ The scheduled scanner workflow does not automatically run investigations.
 The diagram shows intended Terraform-defined paths, not proof that resources,
 OIDC trust, permissions, or log delivery are currently live. Honeypot listener
 exposures are recorded as accepted risks, not proof that the workload is secure.
+
+### Cloud-native scheduled scanner
+
+Set `enable_cloud_scanner=true` to deploy the optional cloud-native scan path:
+
+```powershell
+terraform apply -var='enable_cloud_scanner=true' -var='cloud_scanner_schedule=rate(1 hour)'
+```
+
+Terraform creates a private, versioned, TLS-only S3 report bucket, a Lambda
+scanner with a dedicated read-only role, and an EventBridge schedule. The Lambda
+uses the existing `sentinelforge.scanner` implementation, writes dated reports
+and `sentinelforge/latest.json`, and cannot call remediation APIs.
+
+The reports contain full AWS account IDs, so keep the bucket private and handle
+downloads as sensitive local files. Read the latest report into the loopback-only
+dashboard with:
+
+```powershell
+python -m sentinelforge dashboard `
+  --s3-bucket <bucket-from-terraform-output> `
+  --s3-key sentinelforge/latest.json
+```
+
+The dashboard downloads the object once at startup; it does not start the
+scanner or perform remediation.
 
 ## Live fixture and teardown policy
 
