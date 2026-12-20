@@ -119,7 +119,7 @@ class WorkflowSecurityContractTests(unittest.TestCase):
             "terraform -chdir=terraform validate",
             "python -m pytest terraform/tests -q",
             "pip-audit --strict .",
-            "python -m sentinelforge policy-check",
+            "python -m aegisforge policy-check",
         ):
             with self.subTest(check=required_check):
                 self.assertIn(required_check, contents)
@@ -172,49 +172,49 @@ class WorkflowSecurityContractTests(unittest.TestCase):
                 self.assertIn(artifact_name, contents)
                 self.assertNotIn("terraform -chdir=terraform apply", contents)
 
-    def test_sentinelforge_scan_and_remediation_use_separate_roles_and_guards(self):
-        scan = self.read_workflow("sentinelforge-scan.yml")
-        remediation = self.read_workflow("sentinelforge-remediate.yml")
+    def test_aegisforge_scan_and_remediation_use_separate_roles_and_guards(self):
+        scan = self.read_workflow("aegisforge-scan.yml")
+        remediation = self.read_workflow("aegisforge-remediate.yml")
         policy = (
-            REPOSITORY_ROOT / "terraform" / "github-oidc" / "sentinelforge_oidc.tf"
+            REPOSITORY_ROOT / "terraform" / "github-oidc" / "aegisforge_oidc.tf"
         ).read_text(encoding="utf-8")
 
-        self.assertIn("environment: sentinelforge-scan", scan)
-        self.assertIn("SENTINELFORGE_SCAN_ROLE_ARN", scan)
+        self.assertIn("environment: aegisforge-scan", scan)
+        self.assertIn("AEGISFORGE_SCAN_ROLE_ARN", scan)
         self.assertIn("--exceptions config/exceptions.yaml", scan)
         self.assertNotIn("--fail-on critical", scan)
         self.assertIn("environment: terraform-remediate", remediation)
-        self.assertIn("SENTINELFORGE_REMEDIATOR_ROLE_ARN", remediation)
+        self.assertIn("AEGISFORGE_REMEDIATOR_ROLE_ARN", remediation)
         self.assertIn("APPLY S3 ENCRYPTION", remediation)
         self.assertIn("--apply", remediation)
         self.assertIn("s3:PutEncryptionConfiguration", policy)
-        self.assertIn("local.sentinelforge_remediation_bucket_arns", policy)
-        self.assertIn("sentinelforge_remediation_bucket_names", policy)
+        self.assertIn("local.aegisforge_remediation_bucket_arns", policy)
+        self.assertIn("aegisforge_remediation_bucket_names", policy)
         self.assertIn("iam:UpdateAssumeRolePolicy", policy)
         self.assertIn("iam:DetachRolePolicy", policy)
-        self.assertIn("local.sentinelforge_remediation_iam_role_arns", policy)
+        self.assertIn("local.aegisforge_remediation_iam_role_arns", policy)
 
         variables = (REPOSITORY_ROOT / "terraform" / "github-oidc" / "github_oidc.tf").read_text(
             encoding="utf-8"
         )
         role_allowlist = variables.split(
-            'variable "sentinelforge_remediation_iam_role_names"', maxsplit=1
+            'variable "aegisforge_remediation_iam_role_names"', maxsplit=1
         )[1].split("\nvariable ", maxsplit=1)[0]
         self.assertIn("default     = []", role_allowlist)
         self.assertIn(
-            "SENTINELFORGE_REMEDIATION_IAM_ROLES",
-            (REPOSITORY_ROOT / "sentinelforge" / "remediator.py").read_text(encoding="utf-8"),
+            "AEGISFORGE_REMEDIATION_IAM_ROLES",
+            (REPOSITORY_ROOT / "aegisforge" / "remediator.py").read_text(encoding="utf-8"),
         )
 
-    def test_sentinelforge_scan_role_covers_read_only_check_permissions(self):
+    def test_aegisforge_scan_role_covers_read_only_check_permissions(self):
         policy = (
-            REPOSITORY_ROOT / "terraform" / "github-oidc" / "sentinelforge_oidc.tf"
+            REPOSITORY_ROOT / "terraform" / "github-oidc" / "aegisforge_oidc.tf"
         ).read_text(encoding="utf-8")
         scan_policy = policy.split(
-            'data "aws_iam_policy_document" "sentinelforge_remediate"',
+            'data "aws_iam_policy_document" "aegisforge_remediate"',
             maxsplit=1,
         )[0]
-        registry = (REPOSITORY_ROOT / "sentinelforge" / "checks" / "registry.py").read_text(
+        registry = (REPOSITORY_ROOT / "aegisforge" / "checks" / "registry.py").read_text(
             encoding="utf-8"
         )
         required_actions = set(
@@ -250,12 +250,12 @@ class WorkflowSecurityContractTests(unittest.TestCase):
     def test_ci_includes_shift_left_security_tools(self):
         contents = self.read_workflow("terraform-ci.yml")
         for required_check in (
-            "ruff check sentinelforge tests",
+            "ruff check aegisforge tests",
             "tflint --recursive",
             "aquasecurity/trivy-action",
             "gitleaks/gitleaks-action",
             "pip-audit --strict .",
-            "python -m sentinelforge policy-check",
+            "python -m aegisforge policy-check",
             "terraform fmt -check -recursive",
             "needs: [validate, policy, secrets]",
         ):
@@ -265,16 +265,16 @@ class WorkflowSecurityContractTests(unittest.TestCase):
     def test_static_security_gate_does_not_request_aws_oidc(self):
         contents = self.read_workflow("terraform-ci.yml")
         self.assertNotIn("id-token: write", contents)
-        scan = self.read_workflow("sentinelforge-scan.yml")
+        scan = self.read_workflow("aegisforge-scan.yml")
         self.assertIn("id-token: write", scan)
         self.assertIn("aws-actions/configure-aws-credentials@", scan)
 
-    def test_sentinelforge_workflows_use_dedicated_environments_and_pinned_actions(self):
-        scan = self.read_workflow("sentinelforge-scan.yml")
-        remediation = self.read_workflow("sentinelforge-remediate.yml")
+    def test_aegisforge_workflows_use_dedicated_environments_and_pinned_actions(self):
+        scan = self.read_workflow("aegisforge-scan.yml")
+        remediation = self.read_workflow("aegisforge-remediate.yml")
         ci = self.read_workflow("terraform-ci.yml")
 
-        self.assertIn("environment: sentinelforge-scan", scan)
+        self.assertIn("environment: aegisforge-scan", scan)
         self.assertIn("--published", scan)
         self.assertIn("environment: terraform-remediate", remediation)
         self.assertIn("--published", remediation)
@@ -291,7 +291,7 @@ class WorkflowSecurityContractTests(unittest.TestCase):
             contents = self.read_workflow(workflow.name)
             self.assertNotIn("pull_request_target:", contents, workflow.name)
         for workflow_name in (
-            "sentinelforge-remediate.yml",
+            "aegisforge-remediate.yml",
             "terraform-apply.yml",
             "terraform-destroy-apply.yml",
         ):

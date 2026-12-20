@@ -33,3 +33,8 @@ module "dev" {
   cloud_scanner_schedule              = var.cloud_scanner_schedule
   cloud_scanner_report_retention_days = var.cloud_scanner_report_retention_days
 }
+
+moved {
+  from = module.dev.module.sentinelforge
+  to   = module.dev.module.aegisforge
+}

@@ -4,7 +4,7 @@ on:
   pull_request:
     paths:
       - "terraform/**"
-      - "sentinelforge/**"
+      - "aegisforge/**"
       - "tests/**"
       - "config/**"
       - "pyproject.toml"
@@ -14,7 +14,7 @@ on:
     branches: [main]
     paths:
       - "terraform/**"
-      - "sentinelforge/**"
+      - "aegisforge/**"
       - "tests/**"
       - "config/**"
       - "pyproject.toml"
@@ -49,7 +49,7 @@ jobs:
         run: python -m pip install --disable-pip-version-check checkov==3.4.13
 
       - name: Lint Python
-        run: ruff check sentinelforge tests
+        run: ruff check aegisforge tests
 
       - name: Test AegisForge
         run: python -m pytest tests -q
@@ -135,7 +135,7 @@ jobs:
         run: python -m pip install --disable-pip-version-check .
 
       - name: Validate severity policy and auditable exceptions
-        run: python -m sentinelforge policy-check --exceptions config/exceptions.yaml
+        run: python -m aegisforge policy-check --exceptions config/exceptions.yaml
 
   secrets:
     name: Secret detection

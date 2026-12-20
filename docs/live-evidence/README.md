@@ -20,7 +20,7 @@ that account-wide change.
 Save one redacted folder per check containing:
 
 1. Command used, UTC timestamp, and environment label.
-2. Redacted SentinelForge finding JSON.
+2. Redacted AegisForge finding JSON.
 3. Matching raw AWS CLI `get/list/describe` output.
 4. A statement showing that the output proves the finding.
 5. No raw account IDs or account-bearing ARNs. Mask as `1234****9012`.

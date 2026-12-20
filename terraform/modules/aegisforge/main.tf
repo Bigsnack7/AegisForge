@@ -2,7 +2,7 @@ data "aws_caller_identity" "current" {}
 data "aws_partition" "current" {}
 
 locals {
-  bucket_name = "${var.name_prefix}-sentinelforge-reports-${data.aws_caller_identity.current.account_id}"
+  bucket_name = "${var.name_prefix}-aegisforge-reports-${data.aws_caller_identity.current.account_id}"
 }
 
 resource "aws_s3_bucket" "reports" {
@@ -11,8 +11,8 @@ resource "aws_s3_bucket" "reports" {
   bucket = local.bucket_name
 
   tags = {
-    Name      = "${var.name_prefix}-sentinelforge-reports"
-    Component = "SentinelForge"
+    Name      = "${var.name_prefix}-aegisforge-reports"
+    Component = "AegisForge"
   }
 }
 
@@ -104,7 +104,7 @@ data "archive_file" "lambda" {
 
   type        = "zip"
   source_dir  = "${path.module}/../../.."
-  output_path = "${path.module}/sentinelforge-lambda.zip"
+  output_path = "${path.module}/aegisforge-lambda.zip"
   excludes = [
     ".git",
     ".github",
@@ -116,7 +116,7 @@ data "archive_file" "lambda" {
     "__pycache__",
     "*.pyc",
     "*.egg-info",
-    "sentinelforge-dashboard.sqlite3"
+    "aegisforge-dashboard.sqlite3"
   ]
 }
 
@@ -135,7 +135,7 @@ data "aws_iam_policy_document" "lambda_assume" {
 resource "aws_iam_role" "scanner" {
   count = var.enabled ? 1 : 0
 
-  name               = "${var.name_prefix}-sentinelforge-scanner"
+  name               = "${var.name_prefix}-aegisforge-scanner"
   assume_role_policy = data.aws_iam_policy_document.lambda_assume[0].json
 }
 
@@ -172,7 +172,7 @@ data "aws_iam_policy_document" "scanner" {
 resource "aws_iam_role_policy" "scanner" {
   count = var.enabled ? 1 : 0
 
-  name   = "sentinelforge-readonly-and-report"
+  name   = "aegisforge-readonly-and-report"
   role   = aws_iam_role.scanner[0].id
   policy = data.aws_iam_policy_document.scanner[0].json
 }
@@ -180,18 +180,18 @@ resource "aws_iam_role_policy" "scanner" {
 resource "aws_cloudwatch_log_group" "scanner" {
   count = var.enabled ? 1 : 0
 
-  name              = "/aws/lambda/${var.name_prefix}-sentinelforge-scanner"
+  name              = "/aws/lambda/${var.name_prefix}-aegisforge-scanner"
   retention_in_days = 14
 }
 
 resource "aws_lambda_function" "scanner" {
   count = var.enabled ? 1 : 0
 
-  function_name    = "${var.name_prefix}-sentinelforge-scanner"
+  function_name    = "${var.name_prefix}-aegisforge-scanner"
   role             = aws_iam_role.scanner[0].arn
   filename         = data.archive_file.lambda[0].output_path
   source_code_hash = data.archive_file.lambda[0].output_base64sha256
-  handler          = "sentinelforge.lambda_handler.lambda_handler"
+  handler          = "aegisforge.lambda_handler.lambda_handler"
   runtime          = "python3.12"
   architectures    = ["x86_64"]
   timeout          = 300
@@ -201,7 +201,7 @@ resource "aws_lambda_function" "scanner" {
     variables = {
       AWS_REGION        = var.aws_region
       REPORT_BUCKET     = aws_s3_bucket.reports[0].id
-      REPORT_KEY_PREFIX = "sentinelforge"
+      REPORT_KEY_PREFIX = "aegisforge"
     }
   }
 
@@ -215,8 +215,8 @@ resource "aws_lambda_function" "scanner" {
 resource "aws_cloudwatch_event_rule" "scanner" {
   count = var.enabled ? 1 : 0
 
-  name                = "${var.name_prefix}-sentinelforge-hourly"
-  description         = "Run the read-only SentinelForge posture scan"
+  name                = "${var.name_prefix}-aegisforge-hourly"
+  description         = "Run the read-only AegisForge posture scan"
   schedule_expression = var.schedule_expression
 }
 
@@ -224,7 +224,7 @@ resource "aws_cloudwatch_event_target" "scanner" {
   count = var.enabled ? 1 : 0
 
   rule      = aws_cloudwatch_event_rule.scanner[0].name
-  target_id = "sentinelforge-scanner"
+  target_id = "aegisforge-scanner"
   arn       = aws_lambda_function.scanner[0].arn
 }
 

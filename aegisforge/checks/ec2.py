@@ -1,4 +1,4 @@
-from sentinelforge.models import Finding
+from aegisforge.models import Finding
 
 
 def _public_ranges(permission: dict) -> list[str]:

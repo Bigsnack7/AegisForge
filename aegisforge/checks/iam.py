@@ -2,13 +2,13 @@ from datetime import datetime, timezone
 
 from botocore.exceptions import ClientError
 
-from sentinelforge.checks.iam_analysis import (
+from aegisforge.checks.iam_analysis import (
     analyze_policy_findings,
     analyze_privilege_escalation,
     decode_policy_document,
     statement_allows_action,
 )
-from sentinelforge.models import Finding
+from aegisforge.models import Finding
 
 ROLE_ASSUME_ACTIONS = (
     "sts:AssumeRole",

@@ -19,9 +19,9 @@ win-module.txt
 *.tfplan
 tfplan
 *.tfstate.*
-sentinelforge-report.json
-sentinelforge-audit.jsonl
-sentinelforge-remediation.jsonl
-sentinelforge-dashboard.sqlite3*
+aegisforge-report.json
+aegisforge-audit.jsonl
+aegisforge-remediation.jsonl
+aegisforge-dashboard.sqlite3*
 /terraform/.local/
 !terraform/ssm/ssm-*.json

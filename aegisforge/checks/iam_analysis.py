@@ -3,7 +3,7 @@ import re
 from typing import Any
 from urllib.parse import unquote
 
-from sentinelforge.models import Finding
+from aegisforge.models import Finding
 
 PRIVILEGE_ACTIONS = (
     "iam:AttachGroupPolicy",

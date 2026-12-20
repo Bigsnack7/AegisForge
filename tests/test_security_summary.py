@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from sentinelforge.security_summary import build_security_summary
+from aegisforge.security_summary import build_security_summary
 
 
 class SecuritySummaryTests(unittest.TestCase):

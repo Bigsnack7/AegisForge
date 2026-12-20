@@ -10,8 +10,8 @@ import boto3
 from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 
-from sentinelforge.aws_readonly import ReadOnlyAWSClient
-from sentinelforge.scanner import APPROVED_REGION
+from aegisforge.aws_readonly import ReadOnlyAWSClient
+from aegisforge.scanner import APPROVED_REGION
 
 MAX_EVENT_HISTORY_DAYS = 90
 MAX_LOOKUP_PAGE_SIZE = 50

@@ -1,11 +1,11 @@
-variable "sentinelforge_remediation_bucket_names" {
-  description = "Exact S3 bucket allowlist for SentinelForge default-encryption remediation."
+variable "aegisforge_remediation_bucket_names" {
+  description = "Exact S3 bucket allowlist for AegisForge default-encryption remediation."
   type        = set(string)
   default     = []
 
   validation {
     condition = alltrue([
-      for name in var.sentinelforge_remediation_bucket_names :
+      for name in var.aegisforge_remediation_bucket_names :
       can(regex("^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$", name)) &&
       !can(regex("\\.\\.", name)) &&
       !can(regex("^[0-9]{1,3}(\\.[0-9]{1,3}){3}$", name))
@@ -15,16 +15,16 @@ variable "sentinelforge_remediation_bucket_names" {
 }
 
 locals {
-  sentinelforge_remediation_bucket_arns = length(var.sentinelforge_remediation_bucket_names) > 0 ? [
-    for name in var.sentinelforge_remediation_bucket_names : "arn:${local.partition}:s3:::${name}"
-  ] : ["arn:${local.partition}:s3:::sentinelforge-no-bucket-allowlisted"]
+  aegisforge_remediation_bucket_arns = length(var.aegisforge_remediation_bucket_names) > 0 ? [
+    for name in var.aegisforge_remediation_bucket_names : "arn:${local.partition}:s3:::${name}"
+  ] : ["arn:${local.partition}:s3:::aegisforge-no-bucket-allowlisted"]
 
-  sentinelforge_remediation_iam_role_arns = length(var.sentinelforge_remediation_iam_role_names) > 0 ? [
-    for name in var.sentinelforge_remediation_iam_role_names : "arn:${local.partition}:iam::${local.acct}:role/${name}"
-  ] : ["arn:${local.partition}:iam::${local.acct}:role/sentinelforge-no-role-allowlisted"]
+  aegisforge_remediation_iam_role_arns = length(var.aegisforge_remediation_iam_role_names) > 0 ? [
+    for name in var.aegisforge_remediation_iam_role_names : "arn:${local.partition}:iam::${local.acct}:role/${name}"
+  ] : ["arn:${local.partition}:iam::${local.acct}:role/aegisforge-no-role-allowlisted"]
 }
 
-data "aws_iam_policy_document" "sentinelforge_scan" {
+data "aws_iam_policy_document" "aegisforge_scan" {
   statement {
     sid       = "IdentifyCaller"
     actions   = ["sts:GetCallerIdentity"]
@@ -212,7 +212,7 @@ data "aws_iam_policy_document" "sentinelforge_scan" {
   }
 }
 
-data "aws_iam_policy_document" "sentinelforge_remediate" {
+data "aws_iam_policy_document" "aegisforge_remediate" {
   statement {
     sid       = "IdentifyCaller"
     actions   = ["sts:GetCallerIdentity"]
@@ -233,7 +233,7 @@ data "aws_iam_policy_document" "sentinelforge_remediate" {
       "s3:GetBucketVersioning",
       "s3:PutBucketVersioning",
     ]
-    resources = local.sentinelforge_remediation_bucket_arns
+    resources = local.aegisforge_remediation_bucket_arns
   }
 
   statement {
@@ -271,58 +271,58 @@ data "aws_iam_policy_document" "sentinelforge_remediate" {
       "iam:AttachRolePolicy",
       "iam:UpdateAssumeRolePolicy",
     ]
-    resources = local.sentinelforge_remediation_iam_role_arns
+    resources = local.aegisforge_remediation_iam_role_arns
   }
 
   statement {
     sid       = "ApprovedCloudTrailFixtureRemediation"
     actions   = ["cloudtrail:GetTrailStatus", "cloudtrail:StartLogging", "cloudtrail:StopLogging"]
-    resources = ["arn:${local.partition}:cloudtrail:${local.region}:${local.acct}:trail/*sentinelforge-fixture*"]
+    resources = ["arn:${local.partition}:cloudtrail:${local.region}:${local.acct}:trail/*aegisforge-fixture*"]
   }
 }
 
-module "sentinelforge_scan" {
+module "aegisforge_scan" {
   source = "../modules/iam/oidc-role"
 
-  role_name                        = "sentinelforge-dev-github-scan"
-  role_description                 = "Read-only AWS SentinelForge posture scan in us-east-1."
+  role_name                        = "aegisforge-dev-github-scan"
+  role_description                 = "Read-only AWS AegisForge posture scan in us-east-1."
   oidc_provider_arn                = local.oidc_provider_arn
-  trusted_subjects                 = var.sentinelforge_scan_subs
-  permissions_boundary_policy_json = data.aws_iam_policy_document.sentinelforge_scan.json
+  trusted_subjects                 = var.aegisforge_scan_subs
+  permissions_boundary_policy_json = data.aws_iam_policy_document.aegisforge_scan.json
   tags                             = local.security_tags
   depends_on                       = [aws_iam_openid_connect_provider.github]
 }
 
-resource "aws_iam_role_policy" "sentinelforge_scan" {
-  name   = "sentinelforge-read-only-scan"
-  role   = module.sentinelforge_scan.role_name
-  policy = data.aws_iam_policy_document.sentinelforge_scan.json
+resource "aws_iam_role_policy" "aegisforge_scan" {
+  name   = "aegisforge-read-only-scan"
+  role   = module.aegisforge_scan.role_name
+  policy = data.aws_iam_policy_document.aegisforge_scan.json
 }
 
-module "sentinelforge_remediate" {
+module "aegisforge_remediate" {
   source = "../modules/iam/oidc-role"
 
-  role_name                        = "sentinelforge-dev-github-remediate"
+  role_name                        = "aegisforge-dev-github-remediate"
   role_description                 = "Guarded S3 default-encryption remediation for explicitly allowlisted buckets."
   oidc_provider_arn                = local.oidc_provider_arn
-  trusted_subjects                 = var.sentinelforge_remediate_subs
-  permissions_boundary_policy_json = data.aws_iam_policy_document.sentinelforge_remediate.json
+  trusted_subjects                 = var.aegisforge_remediate_subs
+  permissions_boundary_policy_json = data.aws_iam_policy_document.aegisforge_remediate.json
   tags                             = local.security_tags
   depends_on                       = [aws_iam_openid_connect_provider.github]
 }
 
-resource "aws_iam_role_policy" "sentinelforge_remediate" {
-  name   = "sentinelforge-approved-s3-encryption-only"
-  role   = module.sentinelforge_remediate.role_name
-  policy = data.aws_iam_policy_document.sentinelforge_remediate.json
+resource "aws_iam_role_policy" "aegisforge_remediate" {
+  name   = "aegisforge-approved-s3-encryption-only"
+  role   = module.aegisforge_remediate.role_name
+  policy = data.aws_iam_policy_document.aegisforge_remediate.json
 }
 
-output "sentinelforge_scan_role_arn" {
-  description = "Read-only GitHub OIDC role for SentinelForge scanning."
-  value       = module.sentinelforge_scan.role_arn
+output "aegisforge_scan_role_arn" {
+  description = "Read-only GitHub OIDC role for AegisForge scanning."
+  value       = module.aegisforge_scan.role_arn
 }
 
-output "sentinelforge_remediator_role_arn" {
+output "aegisforge_remediator_role_arn" {
   description = "GitHub OIDC role limited to S3 default encryption on the explicit bucket allowlist."
-  value       = module.sentinelforge_remediate.role_arn
+  value       = module.aegisforge_remediate.role_arn
 }

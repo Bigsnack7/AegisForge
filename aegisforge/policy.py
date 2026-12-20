@@ -3,7 +3,7 @@ from typing import Any
 
 import yaml
 
-from sentinelforge.models import Severity
+from aegisforge.models import Severity
 
 POLICY_PATH = Path("config/severity-policy.yaml")
 

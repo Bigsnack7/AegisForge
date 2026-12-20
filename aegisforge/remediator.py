@@ -8,14 +8,14 @@ from urllib.parse import unquote
 import boto3
 from botocore.exceptions import ClientError
 
-from sentinelforge.reporting import mask_account_id
-from sentinelforge.scanner import APPROVED_REGION
+from aegisforge.reporting import mask_account_id
+from aegisforge.scanner import APPROVED_REGION
 
 
 def allowed_buckets() -> set[str]:
     return {
         name.strip()
-        for name in os.environ.get("SENTINELFORGE_REMEDIATION_BUCKETS", "").split(",")
+        for name in os.environ.get("AEGISFORGE_REMEDIATION_BUCKETS", "").split(",")
         if name.strip()
     }
 
@@ -23,7 +23,7 @@ def allowed_buckets() -> set[str]:
 def allowed_iam_roles() -> set[str]:
     return {
         name.strip()
-        for name in os.environ.get("SENTINELFORGE_REMEDIATION_IAM_ROLES", "").split(",")
+        for name in os.environ.get("AEGISFORGE_REMEDIATION_IAM_ROLES", "").split(",")
         if name.strip()
     }
 
@@ -33,16 +33,16 @@ def protected_resource_patterns() -> list[str]:
         "arn:aws:s3:::*tf*",
         "arn:aws:s3:::*-audit*",
         "arn:aws:cloudtrail:*:*:trail/*",
-        "arn:aws:iam::*:role/sentinelforge-*",
+        "arn:aws:iam::*:role/aegisforge-*",
         "arn:aws:iam::*:role/honeypot-soc-dev-github-*",
         "arn:aws:iam::*:oidc-provider/token.actions.githubusercontent.com",
     ]
-    configured = os.environ.get("SENTINELFORGE_PROTECTED_RESOURCE_PATTERNS", "")
+    configured = os.environ.get("AEGISFORGE_PROTECTED_RESOURCE_PATTERNS", "")
     patterns.extend(name.strip() for name in configured.split(",") if name.strip())
 
     exceptions_path = Path("config/exceptions.yaml")
     if not exceptions_path.exists():
-        exceptions_path = Path("config/sentinelforge-exceptions.json")
+        exceptions_path = Path("config/aegisforge-exceptions.json")
     if exceptions_path.exists():
         if exceptions_path.suffix.lower() in (".yaml", ".yml"):
             import yaml
@@ -145,7 +145,7 @@ def _trust_policy_digest(policy: dict) -> str:
 
 def _require_allowed_iam_role(role_name: str) -> None:
     if not role_name or role_name not in allowed_iam_roles():
-        raise ValueError("The IAM role is not in SENTINELFORGE_REMEDIATION_IAM_ROLES.")
+        raise ValueError("The IAM role is not in AEGISFORGE_REMEDIATION_IAM_ROLES.")
 
 
 def _record_audit(
@@ -196,16 +196,16 @@ def remediate_s3_default_encryption(
     confirm_bucket: str | None,
     apply: bool,
     session=None,
-    audit_path: str | Path = "sentinelforge-remediation.jsonl",
+    audit_path: str | Path = "aegisforge-remediation.jsonl",
     published: bool = False,
-    rollback_path: str | Path = "sentinelforge-rollback.json",
+    rollback_path: str | Path = "aegisforge-rollback.json",
     confirm_action: str | None = None,
     confirm_dependency: bool = False,
     reason: str | None = None,
 ) -> dict:
     reason = _require_reason(reason)
     if not bucket or bucket not in allowed_buckets():
-        raise ValueError("The bucket is not in SENTINELFORGE_REMEDIATION_BUCKETS.")
+        raise ValueError("The bucket is not in AEGISFORGE_REMEDIATION_BUCKETS.")
     bucket_arn = f"arn:aws:s3:::{bucket}"
     if apply and (
         confirm_account != expected_account
@@ -365,7 +365,7 @@ def rollback_s3_default_encryption(
     confirm_bucket: str | None,
     confirm_action: str | None,
     rollback_path: str | Path,
-    audit_path: str | Path = "sentinelforge-remediation.jsonl",
+    audit_path: str | Path = "aegisforge-remediation.jsonl",
     session=None,
     published: bool = False,
     reason: str | None = None,
@@ -377,7 +377,7 @@ def rollback_s3_default_encryption(
     if rollback.get("account_id") != expected_account:
         raise ValueError("Rollback file account does not match the requested account.")
     if bucket not in allowed_buckets():
-        raise ValueError("The bucket is not in SENTINELFORGE_REMEDIATION_BUCKETS.")
+        raise ValueError("The bucket is not in AEGISFORGE_REMEDIATION_BUCKETS.")
     if (
         confirm_account != expected_account
         or confirm_bucket != bucket
@@ -449,14 +449,14 @@ def remediate_s3_public_access_block(
     confirm_action: str | None,
     apply: bool,
     session=None,
-    audit_path: str | Path = "sentinelforge-remediation.jsonl",
-    rollback_path: str | Path = "sentinelforge-rollback.json",
+    audit_path: str | Path = "aegisforge-remediation.jsonl",
+    rollback_path: str | Path = "aegisforge-rollback.json",
     published: bool = False,
     reason: str | None = None,
 ) -> dict:
     reason = _require_reason(reason)
     if bucket not in allowed_buckets():
-        raise ValueError("The bucket is not in SENTINELFORGE_REMEDIATION_BUCKETS.")
+        raise ValueError("The bucket is not in AEGISFORGE_REMEDIATION_BUCKETS.")
     resource = f"arn:aws:s3:::{bucket}"
     if apply and (
         confirm_account != expected_account
@@ -540,13 +540,13 @@ def rollback_s3_public_access_block(
     confirm_action: str,
     rollback_path: str | Path,
     session=None,
-    audit_path: str | Path = "sentinelforge-remediation.jsonl",
+    audit_path: str | Path = "aegisforge-remediation.jsonl",
     published: bool = False,
     reason: str | None = None,
 ) -> dict:
     reason = _require_reason(reason)
     if bucket not in allowed_buckets():
-        raise ValueError("The bucket is not in SENTINELFORGE_REMEDIATION_BUCKETS.")
+        raise ValueError("The bucket is not in AEGISFORGE_REMEDIATION_BUCKETS.")
     if confirm_action != f"ROLLBACK_S3_PUBLIC_ACCESS_BLOCK:{bucket}":
         raise ValueError("Rollback action confirmation is not exact.")
     aws_session = session or boto3.Session(region_name=APPROVED_REGION)
@@ -603,14 +603,14 @@ def remediate_s3_versioning(
     confirm_action: str | None,
     apply: bool,
     session=None,
-    audit_path: str | Path = "sentinelforge-remediation.jsonl",
-    rollback_path: str | Path = "sentinelforge-rollback.json",
+    audit_path: str | Path = "aegisforge-remediation.jsonl",
+    rollback_path: str | Path = "aegisforge-rollback.json",
     published: bool = False,
     reason: str | None = None,
 ) -> dict:
     reason = _require_reason(reason)
     if bucket not in allowed_buckets():
-        raise ValueError("The bucket is not in SENTINELFORGE_REMEDIATION_BUCKETS.")
+        raise ValueError("The bucket is not in AEGISFORGE_REMEDIATION_BUCKETS.")
     resource = f"arn:aws:s3:::{bucket}"
     if apply and (
         confirm_account != expected_account or confirm_action != f"ENABLE_S3_VERSIONING:{bucket}"
@@ -685,8 +685,8 @@ def remediate_security_group_ssh_rdp(
     confirm_action: str | None,
     apply: bool,
     session=None,
-    audit_path: str | Path = "sentinelforge-remediation.jsonl",
-    rollback_path: str | Path = "sentinelforge-rollback.json",
+    audit_path: str | Path = "aegisforge-remediation.jsonl",
+    rollback_path: str | Path = "aegisforge-rollback.json",
     published: bool = False,
     reason: str | None = None,
 ) -> dict:
@@ -767,8 +767,8 @@ def remediate_iam_password_policy(
     apply: bool,
     policy_path: str | Path = "config/iam-password-policy.json",
     session=None,
-    audit_path: str | Path = "sentinelforge-remediation.jsonl",
-    rollback_path: str | Path = "sentinelforge-rollback.json",
+    audit_path: str | Path = "aegisforge-remediation.jsonl",
+    rollback_path: str | Path = "aegisforge-rollback.json",
     published: bool = False,
     reason: str | None = None,
 ) -> dict:
@@ -842,8 +842,8 @@ def remediate_unused_access_key(
     confirm_action: str | None,
     apply: bool,
     session=None,
-    audit_path: str | Path = "sentinelforge-remediation.jsonl",
-    rollback_path: str | Path = "sentinelforge-rollback.json",
+    audit_path: str | Path = "aegisforge-remediation.jsonl",
+    rollback_path: str | Path = "aegisforge-rollback.json",
     published: bool = False,
     reason: str | None = None,
 ) -> dict:
@@ -932,7 +932,7 @@ def rollback_access_key(
     confirm_action: str,
     rollback_path: str | Path,
     session=None,
-    audit_path: str | Path = "sentinelforge-remediation.jsonl",
+    audit_path: str | Path = "aegisforge-remediation.jsonl",
     published: bool = False,
     reason: str | None = None,
 ) -> dict:
@@ -996,8 +996,8 @@ def remediate_iam_role_policy_attachment(
     confirm_action: str | None,
     apply: bool,
     session=None,
-    audit_path: str | Path = "sentinelforge-remediation.jsonl",
-    rollback_path: str | Path = "sentinelforge-rollback.json",
+    audit_path: str | Path = "aegisforge-remediation.jsonl",
+    rollback_path: str | Path = "aegisforge-rollback.json",
     published: bool = False,
     reason: str | None = None,
 ) -> dict:
@@ -1112,7 +1112,7 @@ def rollback_iam_role_policy_attachment(
     confirm_action: str,
     rollback_path: str | Path,
     session=None,
-    audit_path: str | Path = "sentinelforge-remediation.jsonl",
+    audit_path: str | Path = "aegisforge-remediation.jsonl",
     published: bool = False,
     reason: str | None = None,
 ) -> dict:
@@ -1181,8 +1181,8 @@ def remediate_iam_role_trust_policy(
     confirm_action: str | None,
     apply: bool,
     session=None,
-    audit_path: str | Path = "sentinelforge-remediation.jsonl",
-    rollback_path: str | Path = "sentinelforge-rollback.json",
+    audit_path: str | Path = "aegisforge-remediation.jsonl",
+    rollback_path: str | Path = "aegisforge-rollback.json",
     published: bool = False,
     reason: str | None = None,
 ) -> dict:
@@ -1294,7 +1294,7 @@ def rollback_iam_role_trust_policy(
     confirm_action: str,
     rollback_path: str | Path,
     session=None,
-    audit_path: str | Path = "sentinelforge-remediation.jsonl",
+    audit_path: str | Path = "aegisforge-remediation.jsonl",
     published: bool = False,
     reason: str | None = None,
 ) -> dict:
@@ -1373,8 +1373,8 @@ def remediate_ebs_default_encryption(
     confirm_action: str | None,
     apply: bool,
     session=None,
-    audit_path: str | Path = "sentinelforge-remediation.jsonl",
-    rollback_path: str | Path = "sentinelforge-rollback.json",
+    audit_path: str | Path = "aegisforge-remediation.jsonl",
+    rollback_path: str | Path = "aegisforge-rollback.json",
     published: bool = False,
     reason: str | None = None,
 ) -> dict:
@@ -1442,7 +1442,7 @@ def rollback_ebs_default_encryption(
     confirm_action: str | None,
     rollback_path: str | Path,
     session=None,
-    audit_path: str | Path = "sentinelforge-remediation.jsonl",
+    audit_path: str | Path = "aegisforge-remediation.jsonl",
     published: bool = False,
     reason: str | None = None,
 ) -> dict:
@@ -1492,8 +1492,8 @@ def remediate_cloudtrail_logging(
     apply: bool,
     fixture_allowlist: str | None = None,
     session=None,
-    audit_path: str | Path = "sentinelforge-remediation.jsonl",
-    rollback_path: str | Path = "sentinelforge-rollback.json",
+    audit_path: str | Path = "aegisforge-remediation.jsonl",
+    rollback_path: str | Path = "aegisforge-rollback.json",
     published: bool = False,
     reason: str | None = None,
 ) -> dict:
@@ -1501,7 +1501,7 @@ def remediate_cloudtrail_logging(
     allowed = {
         item.strip()
         for item in (
-            fixture_allowlist or os.environ.get("SENTINELFORGE_CLOUDTRAIL_FIXTURE_ARNS", "")
+            fixture_allowlist or os.environ.get("AEGISFORGE_CLOUDTRAIL_FIXTURE_ARNS", "")
         ).split(",")
         if item.strip()
     }
@@ -1571,7 +1571,7 @@ def rollback_cloudtrail_logging(
     rollback_path: str | Path,
     fixture_allowlist: str | None,
     session=None,
-    audit_path: str | Path = "sentinelforge-remediation.jsonl",
+    audit_path: str | Path = "aegisforge-remediation.jsonl",
     published: bool = False,
     reason: str | None = None,
 ) -> dict:
@@ -1579,7 +1579,7 @@ def rollback_cloudtrail_logging(
     allowed = {
         item.strip()
         for item in (
-            fixture_allowlist or os.environ.get("SENTINELFORGE_CLOUDTRAIL_FIXTURE_ARNS", "")
+            fixture_allowlist or os.environ.get("AEGISFORGE_CLOUDTRAIL_FIXTURE_ARNS", "")
         ).split(",")
         if item.strip()
     }
@@ -1626,7 +1626,7 @@ def rollback_iam_password_policy(
     confirm_action: str,
     rollback_path: str | Path,
     session=None,
-    audit_path: str | Path = "sentinelforge-remediation.jsonl",
+    audit_path: str | Path = "aegisforge-remediation.jsonl",
     published: bool = False,
     reason: str | None = None,
 ) -> dict:
@@ -1682,7 +1682,7 @@ def rollback_s3_versioning(
     confirm_action: str,
     rollback_path: str | Path,
     session=None,
-    audit_path: str | Path = "sentinelforge-remediation.jsonl",
+    audit_path: str | Path = "aegisforge-remediation.jsonl",
     published: bool = False,
     reason: str | None = None,
 ) -> dict:
@@ -1690,7 +1690,7 @@ def rollback_s3_versioning(
     if confirm_action != f"SUSPEND_S3_VERSIONING:{bucket}":
         raise ValueError("Rollback action confirmation is not exact.")
     if bucket not in allowed_buckets():
-        raise ValueError("The bucket is not in SENTINELFORGE_REMEDIATION_BUCKETS.")
+        raise ValueError("The bucket is not in AEGISFORGE_REMEDIATION_BUCKETS.")
     aws_session = session or boto3.Session(region_name=APPROVED_REGION)
     account_id, actor_arn = _actor(aws_session, published)
     _check_account(expected_account, account_id)
@@ -1737,7 +1737,7 @@ def rollback_security_group_rule(
     confirm_action: str,
     rollback_path: str | Path,
     session=None,
-    audit_path: str | Path = "sentinelforge-remediation.jsonl",
+    audit_path: str | Path = "aegisforge-remediation.jsonl",
     published: bool = False,
     reason: str | None = None,
 ) -> dict:

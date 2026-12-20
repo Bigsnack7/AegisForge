@@ -3,7 +3,7 @@ from urllib.parse import unquote
 
 from botocore.exceptions import ClientError
 
-from sentinelforge.models import Finding
+from aegisforge.models import Finding
 
 PUBLIC_ACCESS_BLOCK_SETTINGS = (
     "BlockPublicAcls",

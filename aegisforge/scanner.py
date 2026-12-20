@@ -6,12 +6,12 @@ from typing import Any
 import boto3
 from botocore.exceptions import ClientError
 
-from sentinelforge.aws_readonly import ReadOnlyAWSClient
-from sentinelforge.checks.base import CheckContext
-from sentinelforge.checks.registry import build_check_registry
-from sentinelforge.models import Finding
-from sentinelforge.scoring import calculate_risk
-from sentinelforge.security_summary import build_security_summary
+from aegisforge.aws_readonly import ReadOnlyAWSClient
+from aegisforge.checks.base import CheckContext
+from aegisforge.checks.registry import build_check_registry
+from aegisforge.models import Finding
+from aegisforge.scoring import calculate_risk
+from aegisforge.security_summary import build_security_summary
 
 APPROVED_REGION = "us-east-1"
 
@@ -28,7 +28,7 @@ def scan_account(
     remediation_audit: str | Path | None = None,
 ) -> dict:
     if region != APPROVED_REGION:
-        raise ValueError(f"SentinelForge is locked to {APPROVED_REGION}; got {region}.")
+        raise ValueError(f"AegisForge is locked to {APPROVED_REGION}; got {region}.")
 
     started_at = datetime.now(timezone.utc)
     started_clock = monotonic()
@@ -137,7 +137,7 @@ def scan_account(
 
     return {
         "schema_version": "1.2",
-        "tool": "AWS SentinelForge",
+        "tool": "AWS AegisForge",
         "scan": {
             "account_id": account_id,
             "region": region,

@@ -1,4 +1,4 @@
-# SentinelForge Risk Methodology
+# AegisForge Risk Methodology
 
 ## Severity enum
 

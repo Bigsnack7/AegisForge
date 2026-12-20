@@ -1,6 +1,6 @@
 # AegisForge for AWS — Technical Guide
 
-**SentinelForge implementation package · AWS cloud posture, detection, reporting, and guarded remediation**
+**AegisForge implementation package · AWS cloud posture, detection, reporting, and guarded remediation**
 
 > Start with the [one-minute project overview](README.md). This guide contains architecture, implementation boundaries, operating procedures, evidence labels, cost rules, and current validation status.
 
@@ -45,16 +45,42 @@
 
 **AegisForge for AWS** is the project and recruiter-facing platform name.
 
-- `sentinelforge` is the current Python implementation package.
+- `aegisforge` is the current Python implementation package.
 - `Terraform-Honeypot_Lab` is the existing repository and GitHub name.
 - The existing Linux, web, and Windows honeypot Terraform remains the first audited workload.
-- Renaming or moving the package or honeypot directories was deferred because it would create avoidable churn and is not a live-AWS requirement.
+- The Python package and module CLI are named `aegisforge`; the existing
+  honeypot Terraform directories remain unchanged.
 
 The name was selected to communicate:
 
 - defense and posture management through “Aegis”;
 - repeatable infrastructure and DevSecOps through “Forge”;
 - AWS scope without claiming an official AWS product or certification.
+
+### Package rename and upgrade
+
+The Python import package, module CLI, distribution, Terraform module, Lambda
+handler path, workflows, and user-facing references use the AegisForge name.
+Update existing invocations and imports:
+
+```powershell
+python -m pip install -e ".[dev,dashboard]"
+python -m aegisforge --help
+```
+
+Python imports now start with `aegisforge`; remediation environment variables
+use the `AEGISFORGE_` prefix. The default local dashboard database and new
+report/S3 object names also use `aegisforge`. Existing report files can still
+be supplied explicitly, and existing databases can be selected with
+`--database <path>`.
+
+The Terraform module state address has a `moved` declaration. Resource names,
+including the report bucket name, have changed, so review the Terraform plan
+before applying. If an earlier scanner bucket contains reports, migrate or
+preserve its objects before accepting any bucket replacement. Update GitHub
+Actions environment names, repository variables, and IAM role configuration
+to match the new workflow and Terraform output names. No AWS migration or
+deployment is performed by this rename.
 
 ## Objective and scope
 
@@ -160,7 +186,7 @@ flowchart TB
     KMS["KMS"]
     WebLogs["CloudWatch Logs<br/>honeypot web access group"]
     EventSchedule["Optional EventBridge schedule"]
-    Lambda["Optional SentinelForge Lambda"]
+    Lambda["Optional AegisForge Lambda"]
     ReportBucket["Private versioned report bucket"]
 
     subgraph Workload["FIRST AUDITED WORKLOAD · Terraform Honeypot Lab"]
@@ -404,7 +430,7 @@ Exceptions:
 - must name TCP 22/80/3389/445 intentional honeypot exposures separately;
 - do not assert that an intentionally exposed workload is secure.
 
-Run `python -m sentinelforge policy-check` to validate the severity policy and
+Run `python -m aegisforge policy-check` to validate the severity policy and
 exception metadata without AWS credentials. GitHub Actions runs this check as a
 required stage before the aggregate security gate.
 
@@ -473,16 +499,16 @@ calling AWS. It can also optionally:
   `--s3-key`.
 
 ```powershell
-python -m sentinelforge dashboard `
-  --scan-report sentinelforge-report.json `
-  --investigation-report sentinelforge-investigation.json `
-  --remediation-audit sentinelforge-remediation.jsonl
+python -m aegisforge dashboard `
+  --scan-report aegisforge-report.json `
+  --investigation-report aegisforge-investigation.json `
+  --remediation-audit aegisforge-remediation.jsonl
 ```
 
 Enable local live scans explicitly:
 
 ```powershell
-python -m sentinelforge dashboard --enable-live-scan
+python -m aegisforge dashboard --enable-live-scan
 ```
 
 The button asks for confirmation, sends a same-origin `POST /api/scan`, scans
@@ -494,9 +520,9 @@ performs remediation. No AWS credentials are sent to the browser.
 To load the latest result from the optional Terraform-managed scheduled scanner:
 
 ```powershell
-python -m sentinelforge dashboard `
+python -m aegisforge dashboard `
   --s3-bucket <reports-bucket-from-terraform-output> `
-  --s3-key sentinelforge/latest.json
+  --s3-key aegisforge/latest.json
 ```
 
 The S3 object is fetched once at startup and imported locally; the dashboard
@@ -507,7 +533,7 @@ separate and can also be enabled when desired.
 
 Repeat an import option to load more history, or start with no import options to
 open an existing database. The default database is
-`sentinelforge-dashboard.sqlite3` and is ignored by Git because it contains
+`aegisforge-dashboard.sqlite3` and is ignored by Git because it contains
 account and resource evidence. Import local reports with full 12-digit account
 IDs; published/masked reports are rejected or excluded rather than joined to
 the wrong account. The dashboard masks account IDs in its UI and displays
@@ -544,7 +570,7 @@ Review the plan and account-specific cost impact before applying it.
 The Lambda execution role is separate from Terraform and remediation roles. It
 reads posture configuration and writes JSON reports; it has no remediation
 permission. Reports are written to dated history keys and
-`sentinelforge/latest.json`. The bucket enables public-access blocking,
+`aegisforge/latest.json`. The bucket enables public-access blocking,
 versioning, server-side encryption, TLS-only access, and lifecycle expiration.
 The dashboard downloads a selected report only when started with the S3 import
 options above. This Terraform path has not been applied or live-verified.
@@ -597,13 +623,13 @@ Run a CloudTrail investigation, optionally including the web honeypot's
 CloudWatch access log group:
 
 ```powershell
-python -m sentinelforge investigate `
+python -m aegisforge investigate `
   --region us-east-1 `
   --lookback-hours 24 `
   --honeypot-web-log-group /honeypot/dev/web/access `
   --max-events 5000 `
   --correlation-window-minutes 15 `
-  --json-out sentinelforge-investigation.json
+  --json-out aegisforge-investigation.json
 ```
 
 CloudWatch ingestion is opt-in and accepts only a matching
@@ -656,8 +682,8 @@ Protected resources include:
 - Terraform or provider protected resources.
 
 IAM role remediations require the exact role name in
-`SENTINELFORGE_REMEDIATION_IAM_ROLES`; Terraform's
-`sentinelforge_remediation_iam_role_names` variable defaults to an empty set and
+`AEGISFORGE_REMEDIATION_IAM_ROLES`; Terraform's
+`aegisforge_remediation_iam_role_names` variable defaults to an empty set and
 scopes the remediation role's IAM permissions to those role ARNs. The trust
 policy action accepts a local JSON policy file. Both actions are plan-only by
 default and require an operator reason, exact account/action confirmation, and
@@ -670,15 +696,15 @@ Example policy-attachment plan and apply (replace the values with a reviewed
 role, policy, account, and change reference):
 
 ```powershell
-$env:SENTINELFORGE_REMEDIATION_IAM_ROLES = "application-role"
-python -m sentinelforge apply-action detach-iam-role-policy `
+$env:AEGISFORGE_REMEDIATION_IAM_ROLES = "application-role"
+python -m aegisforge apply-action detach-iam-role-policy `
   --mode plan `
   --resource application-role `
   --policy-arn arn:aws:iam::123456789012:policy/legacy-admin `
   --expected-account 123456789012 `
   --reason "Approved change request"
 
-python -m sentinelforge apply-action detach-iam-role-policy `
+python -m aegisforge apply-action detach-iam-role-policy `
   --mode apply `
   --resource application-role `
   --policy-arn arn:aws:iam::123456789012:policy/legacy-admin `
@@ -716,7 +742,7 @@ trail is included.
 For each live proof, save under `docs/live-evidence/`:
 
 1. UTC command timestamp;
-2. SentinelForge finding JSON;
+2. AegisForge finding JSON;
 3. matching raw AWS CLI `get/list/describe` output;
 4. dry-run output;
 5. rollback file;
@@ -737,8 +763,8 @@ Each OIDC role is separate:
 | Existing plan role | `terraform-plan` | Repository/environment exact subject |
 | Existing apply role | `terraform-apply` | Repository/environment exact subject |
 | Existing destroy role | `terraform-destroy` | Repository/environment exact subject |
-| SentinelForge scan role | `sentinelforge-scan` | Repository/dedicated exact environment subject |
-| SentinelForge remediator role | `terraform-remediate` | Repository/dedicated exact environment subject |
+| AegisForge scan role | `aegisforge-scan` | Repository/dedicated exact environment subject |
+| AegisForge remediator role | `terraform-remediate` | Repository/dedicated exact environment subject |
 
 GitHub workflows use short-lived OIDC credentials, minimum `permissions:`,
 commit-SHA action pins, and no `pull_request_target`.
@@ -784,7 +810,7 @@ Expected implementation cost: **$0**.
   or provision flow logs; existing or newly enabled flow logs may incur charges.
 - NAT gateways, load balancers, RDS, extra EC2, and extra trails are not
   provisioned.
-- The optional SentinelForge scanner adds EventBridge, Lambda, CloudWatch Logs,
+- The optional AegisForge scanner adds EventBridge, Lambda, CloudWatch Logs,
   and S3 requests/storage that may incur charges; it is disabled by default.
 - Findings and remediation audit output stay local or in CI artifacts;
   optional CloudWatch web access logs are an investigation input.
@@ -810,7 +836,7 @@ Then wait for explicit operator approval.
 ```powershell
 python -m pip install -e ".[dev,dashboard]"
 python -m pytest tests/test_phase1_baseline.py -v
-python -m ruff check sentinelforge tests
+python -m ruff check aegisforge tests
 python -m unittest discover -s tests -v
 python -m unittest discover -s terraform/tests -v
 terraform fmt -check -recursive
@@ -824,7 +850,7 @@ Only after valid short-lived or OIDC credentials exist:
 
 ```powershell
 aws sts get-caller-identity --region us-east-1 --output json
-python -m sentinelforge scan `
+python -m aegisforge scan `
   --region us-east-1 `
   --exceptions config/exceptions.yaml `
   --published
@@ -836,7 +862,7 @@ account ID. The live STS call must be redacted and saved if it is used as
 evidence.
 
 The local dashboard **Run AWS scan** button can invoke the same scanner with
-`python -m sentinelforge dashboard --enable-live-scan`. It is hidden by default,
+`python -m aegisforge dashboard --enable-live-scan`. It is hidden by default,
 requires a same-origin loopback request, and stores the full report in the
 local SQLite database. The dashboard can alternatively import the scheduled
 scanner's latest S3 report using `--s3-bucket` and `--s3-key`.
@@ -858,13 +884,13 @@ ongoing health, complete event coverage, or live AegisForge posture.
 ## Repository layout
 
 ```text
-sentinelforge/                 # scanner, policy, reporting, remediation
+aegisforge/                 # scanner, policy, reporting, remediation
 tests/                         # pytest/unittest product regressions
 terraform/
   main.tf                      # existing deployment composition entry
   modules/                     # honeypot, security, and optional scanner modules
   ssm/                         # Systems Manager command payloads and usage notes
-  github-oidc/                 # existing and SentinelForge OIDC roles
+  github-oidc/                 # existing and AegisForge OIDC roles
   live-fixtures/               # opt-in approved live-test resources
 config/
   severity-policy.yaml
@@ -939,7 +965,7 @@ reviewed and explicitly approved.
 | Evidence | Status |
 |---|---|
 | `python -m pytest -q` | 107 passed, 58 subtests passed offline |
-| `python -m ruff check sentinelforge tests` | Passed offline |
+| `python -m ruff check aegisforge tests` | Passed offline |
 | `terraform fmt -recursive` | Passed |
 | `terraform -chdir=terraform validate` | Not completed: AWS credential validation failed and the archive provider was unavailable locally |
 | Historical honeypot CloudWatch screenshots | Point-in-time evidence only |
@@ -1003,7 +1029,8 @@ Decisions:
 
 - Keep the existing honeypot Terraform layout.
 - Do not apply live fixtures without approval.
-- Keep AegisForge brand separate from the `sentinelforge` implementation package.
+- Keep the repository name `Terraform-Honeypot_Lab`; the product and Python
+  implementation use the AegisForge name.
 - Keep findings and audit output out of CloudWatch.
 - Keep GuardDuty, Security Hub, and AWS Config independent and off; VPC Flow Logs are read-only scanner inputs and are not provisioned by this repo.
 - Use dedicated scan/remediation OIDC trust and environments.

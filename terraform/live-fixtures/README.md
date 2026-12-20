@@ -1,4 +1,4 @@
-# SentinelForge Live Fixtures
+# AegisForge Live Fixtures
 
 This Terraform root creates no resources unless explicitly enabled. It is not
 part of the normal deployment composition.

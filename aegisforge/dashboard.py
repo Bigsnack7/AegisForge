@@ -21,15 +21,15 @@ from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 
-from sentinelforge.reporting import mask_account_id, published_report
+from aegisforge.reporting import mask_account_id, published_report
 
 DATABASE_SCHEMA_VERSION = 1
 ACCOUNT_ID_PATTERN = re.compile(r"^\d{12}$")
 SEVERITIES = ("CRITICAL", "HIGH", "MEDIUM", "LOW", "INFORMATIONAL")
 
-DASHBOARD_HTML = files("sentinelforge").joinpath("dashboard.html").read_text(encoding="utf-8")
-DASHBOARD_CSS = files("sentinelforge").joinpath("dashboard.css").read_text(encoding="utf-8")
-DASHBOARD_JS = files("sentinelforge").joinpath("dashboard.js").read_text(encoding="utf-8")
+DASHBOARD_HTML = files("aegisforge").joinpath("dashboard.html").read_text(encoding="utf-8")
+DASHBOARD_CSS = files("aegisforge").joinpath("dashboard.css").read_text(encoding="utf-8")
+DASHBOARD_JS = files("aegisforge").joinpath("dashboard.js").read_text(encoding="utf-8")
 
 
 @contextmanager
@@ -936,7 +936,7 @@ Coverage gaps: {escaped(len(posture.get("coverage_gaps", [])))}</p></section>
 
 
 def create_app(
-    database_path: str | Path = "sentinelforge-dashboard.sqlite3",
+    database_path: str | Path = "aegisforge-dashboard.sqlite3",
     enable_live_scan: bool = False,
 ) -> FastAPI:
     database = initialize_database(database_path)
@@ -990,8 +990,8 @@ def create_app(
         if not scan_lock.acquire(blocking=False):
             raise HTTPException(status_code=409, detail="A live scan is already running.")
         try:
-            from sentinelforge.exceptions import apply_exceptions
-            from sentinelforge.scanner import APPROVED_REGION, scan_account
+            from aegisforge.exceptions import apply_exceptions
+            from aegisforge.scanner import APPROVED_REGION, scan_account
 
             report = scan_account(region=APPROVED_REGION)
             exceptions_path = Path(__file__).resolve().parents[1] / "config" / "exceptions.yaml"

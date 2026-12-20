@@ -5,12 +5,12 @@ from typing import Any
 
 import boto3
 
-from sentinelforge.scanner import APPROVED_REGION, scan_account
+from aegisforge.scanner import APPROVED_REGION, scan_account
 
 
 def publish_scan_report(report: dict[str, Any]) -> dict[str, str]:
     bucket = os.environ["REPORT_BUCKET"]
-    prefix = os.environ.get("REPORT_KEY_PREFIX", "sentinelforge").strip("/")
+    prefix = os.environ.get("REPORT_KEY_PREFIX", "aegisforge").strip("/")
     account_id = report["scan"]["account_id"]
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     body = json.dumps(report, sort_keys=True, separators=(",", ":")).encode("utf-8")

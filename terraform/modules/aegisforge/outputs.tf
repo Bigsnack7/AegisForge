@@ -7,5 +7,5 @@ output "scanner_function_name" {
 }
 
 output "latest_report_key" {
-  value = var.enabled ? "sentinelforge/latest.json" : null
+  value = var.enabled ? "aegisforge/latest.json" : null
 }

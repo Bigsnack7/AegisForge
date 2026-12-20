@@ -30,8 +30,8 @@ locals {
     "arn:${local.partition}:iam::${local.acct}:role/${local.prefix}-github-plan",
     "arn:${local.partition}:iam::${local.acct}:role/${local.prefix}-github-apply",
     "arn:${local.partition}:iam::${local.acct}:role/${local.prefix}-github-destroy",
-    "arn:${local.partition}:iam::${local.acct}:role/sentinelforge-dev-github-scan",
-    "arn:${local.partition}:iam::${local.acct}:role/sentinelforge-dev-github-remediate",
+    "arn:${local.partition}:iam::${local.acct}:role/aegisforge-dev-github-scan",
+    "arn:${local.partition}:iam::${local.acct}:role/aegisforge-dev-github-remediate",
   ]
 }
 

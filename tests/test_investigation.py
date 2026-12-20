@@ -4,8 +4,8 @@ from datetime import datetime, timedelta, timezone
 
 from botocore.exceptions import ClientError
 
-from sentinelforge.aws_readonly import ReadOnlyAWSClient, ReadOnlyAWSError
-from sentinelforge.investigation import (
+from aegisforge.aws_readonly import ReadOnlyAWSClient, ReadOnlyAWSError
+from aegisforge.investigation import (
     build_timeline,
     detect_event,
     investigate_cloudtrail,

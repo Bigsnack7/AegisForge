@@ -1,4 +1,4 @@
-from sentinelforge.models import Finding
+from aegisforge.models import Finding
 
 
 def _items(client, operation: str, result_key: str) -> list[dict]:

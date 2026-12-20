@@ -7,11 +7,11 @@ from pathlib import Path
 import yaml
 from botocore.exceptions import BotoCoreError, ClientError
 
-from sentinelforge.exceptions import apply_exceptions
-from sentinelforge.investigation import investigate_cloudtrail
-from sentinelforge.models import Finding
-from sentinelforge.policy import load_severity_policy
-from sentinelforge.remediator import (
+from aegisforge.exceptions import apply_exceptions
+from aegisforge.investigation import investigate_cloudtrail
+from aegisforge.models import Finding
+from aegisforge.policy import load_severity_policy
+from aegisforge.remediator import (
     remediate_cloudtrail_logging,
     remediate_ebs_default_encryption,
     remediate_iam_password_policy,
@@ -33,9 +33,9 @@ from sentinelforge.remediator import (
     rollback_s3_versioning,
     rollback_security_group_rule,
 )
-from sentinelforge.reporting import write_json, write_jsonl
-from sentinelforge.scanner import APPROVED_REGION, scan_account
-from sentinelforge.scoring import evaluate_gate
+from aegisforge.reporting import write_json, write_jsonl
+from aegisforge.scanner import APPROVED_REGION, scan_account
+from aegisforge.scoring import evaluate_gate
 
 
 def _scan_command(args: argparse.Namespace) -> int:
@@ -152,7 +152,7 @@ def _investigate_command(args: argparse.Namespace) -> int:
 
 def _dashboard_command(args: argparse.Namespace) -> int:
     try:
-        from sentinelforge.dashboard import (
+        from aegisforge.dashboard import (
             create_app,
             import_investigation_report,
             import_remediation_audit_file,
@@ -422,7 +422,7 @@ def _add_mode_arguments(command: argparse.ArgumentParser) -> None:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="sentinelforge")
+    parser = argparse.ArgumentParser(prog="aegisforge")
     commands = parser.add_subparsers(dest="command", required=True)
 
     policy_check = commands.add_parser(
@@ -440,8 +440,8 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Deprecated; severity gating is imported only from config/severity-policy.yaml.",
     )
-    scan.add_argument("--json-out", default="sentinelforge-report.json")
-    scan.add_argument("--jsonl-out", default="sentinelforge-audit.jsonl")
+    scan.add_argument("--json-out", default="aegisforge-report.json")
+    scan.add_argument("--jsonl-out", default="aegisforge-audit.jsonl")
     scan.add_argument(
         "--remediation-audit",
         help="Optional JSONL remediation audit to summarize for the scanned account.",
@@ -486,7 +486,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Maximum web access log events to process when that source is enabled.",
     )
     investigate.add_argument("--correlation-window-minutes", type=int, default=15)
-    investigate.add_argument("--json-out", default="sentinelforge-investigation.json")
+    investigate.add_argument("--json-out", default="aegisforge-investigation.json")
     investigate.add_argument("--published", action="store_true")
     investigate.set_defaults(handler=_investigate_command)
 
@@ -496,7 +496,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     dashboard.add_argument(
         "--database",
-        default="sentinelforge-dashboard.sqlite3",
+        default="aegisforge-dashboard.sqlite3",
         help="SQLite database path.",
     )
     dashboard.add_argument(
@@ -533,7 +533,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     dashboard.add_argument(
         "--s3-key",
-        default="sentinelforge/latest.json",
+        default="aegisforge/latest.json",
         help="Object key for --s3-bucket.",
     )
     dashboard.add_argument(
@@ -552,7 +552,7 @@ def build_parser() -> argparse.ArgumentParser:
     remediate.add_argument("--confirm-account")
     remediate.add_argument("--confirm-bucket")
     _add_mode_arguments(remediate)
-    remediate.add_argument("--audit-out", default="sentinelforge-remediation.jsonl")
+    remediate.add_argument("--audit-out", default="aegisforge-remediation.jsonl")
     remediate.add_argument("--reason", required=True)
     remediate.add_argument(
         "--published",
@@ -567,7 +567,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     remediate.add_argument(
         "--rollback-out",
-        default="sentinelforge-rollback.json",
+        default="aegisforge-rollback.json",
         help="Write the pre-change state for a future rollback.",
     )
     remediate.set_defaults(handler=_remediate_command)
@@ -583,7 +583,7 @@ def build_parser() -> argparse.ArgumentParser:
     rollback.add_argument("--confirm-bucket")
     rollback.add_argument("--confirm-action")
     rollback.add_argument("--rollback-file", required=True)
-    rollback.add_argument("--audit-out", default="sentinelforge-remediation.jsonl")
+    rollback.add_argument("--audit-out", default="aegisforge-remediation.jsonl")
     rollback.add_argument("--reason", required=True)
     rollback.add_argument("--published", action="store_true")
     rollback.set_defaults(handler=_rollback_command)
@@ -613,7 +613,7 @@ def build_parser() -> argparse.ArgumentParser:
     rollback_action.add_argument("--confirm-account", required=True)
     rollback_action.add_argument("--confirm-action", required=True)
     rollback_action.add_argument("--rollback-file", required=True)
-    rollback_action.add_argument("--audit-out", default="sentinelforge-remediation.jsonl")
+    rollback_action.add_argument("--audit-out", default="aegisforge-remediation.jsonl")
     rollback_action.add_argument("--fixture-allowlist")
     rollback_action.add_argument("--reason", required=True)
     rollback_action.add_argument("--published", action="store_true")
@@ -621,7 +621,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     action = commands.add_parser(
         "apply-action",
-        help="Apply one reversible SentinelForge remediation.",
+        help="Apply one reversible AegisForge remediation.",
     )
     action.add_argument(
         "action",
@@ -648,8 +648,8 @@ def build_parser() -> argparse.ArgumentParser:
     action.add_argument("--confirm-action")
     _add_mode_arguments(action)
     action.add_argument("--reason", required=True)
-    action.add_argument("--audit-out", default="sentinelforge-remediation.jsonl")
-    action.add_argument("--rollback-out", default="sentinelforge-rollback.json")
+    action.add_argument("--audit-out", default="aegisforge-remediation.jsonl")
+    action.add_argument("--rollback-out", default="aegisforge-rollback.json")
     action.add_argument("--published", action="store_true")
     action.set_defaults(handler=_apply_action_command)
     return parser
@@ -660,7 +660,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         return args.handler(args)
     except (BotoCoreError, ClientError, OSError, ValueError, yaml.YAMLError) as error:
-        print(f"SentinelForge error: {error}", file=sys.stderr)
+        print(f"AegisForge error: {error}", file=sys.stderr)
         return 2
 
 

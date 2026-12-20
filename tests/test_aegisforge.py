@@ -8,22 +8,22 @@ from unittest.mock import patch
 
 from botocore.exceptions import ClientError
 
-from sentinelforge.aws_readonly import ReadOnlyAWSClient, ReadOnlyAWSError
-from sentinelforge.checks.cloudtrail import scan_cloudtrail
-from sentinelforge.checks.ec2 import scan_ec2
-from sentinelforge.checks.iam import scan_iam
-from sentinelforge.checks.iam_analysis import (
+from aegisforge.aws_readonly import ReadOnlyAWSClient, ReadOnlyAWSError
+from aegisforge.checks.cloudtrail import scan_cloudtrail
+from aegisforge.checks.ec2 import scan_ec2
+from aegisforge.checks.iam import scan_iam
+from aegisforge.checks.iam_analysis import (
     analyze_policy_findings,
     analyze_privilege_escalation,
 )
-from sentinelforge.checks.kms import scan_kms
-from sentinelforge.checks.registry import build_check_registry
-from sentinelforge.checks.s3 import scan_s3
-from sentinelforge.checks.vpc import scan_vpc
-from sentinelforge.exceptions import apply_exceptions
-from sentinelforge.models import Finding
-from sentinelforge.policy import load_severity_policy
-from sentinelforge.remediator import (
+from aegisforge.checks.kms import scan_kms
+from aegisforge.checks.registry import build_check_registry
+from aegisforge.checks.s3 import scan_s3
+from aegisforge.checks.vpc import scan_vpc
+from aegisforge.exceptions import apply_exceptions
+from aegisforge.models import Finding
+from aegisforge.policy import load_severity_policy
+from aegisforge.remediator import (
     remediate_ebs_default_encryption,
     remediate_iam_role_policy_attachment,
     remediate_iam_role_trust_policy,
@@ -34,9 +34,9 @@ from sentinelforge.remediator import (
     rollback_iam_role_trust_policy,
     rollback_s3_default_encryption,
 )
-from sentinelforge.reporting import mask_account_id, write_json, write_jsonl
-from sentinelforge.scanner import scan_account
-from sentinelforge.scoring import calculate_risk, evaluate_gate, gate_failed
+from aegisforge.reporting import mask_account_id, write_json, write_jsonl
+from aegisforge.scanner import scan_account
+from aegisforge.scoring import calculate_risk, evaluate_gate, gate_failed
 
 
 def aws_error(code):
@@ -360,7 +360,7 @@ class FakeSession:
         raise AssertionError(f"Unexpected AWS client: {name}")
 
 
-class SentinelForgeTests(unittest.TestCase):
+class AegisForgeTests(unittest.TestCase):
     def test_check_registry_exposes_interface_and_required_permissions(self):
         registry = build_check_registry()
         self.assertEqual(
@@ -462,7 +462,7 @@ class SentinelForgeTests(unittest.TestCase):
     def test_published_reports_mask_account_but_local_reports_keep_full_id(self):
         report = {
             "schema_version": "1.0",
-            "tool": "AWS SentinelForge",
+            "tool": "AWS AegisForge",
             "scan": {"account_id": "123456789012", "region": "us-east-1"},
             "risk": calculate_risk([]),
             "security_summary": {"overall_posture": {"status": "FINDINGS_PRESENT"}},
@@ -1427,7 +1427,7 @@ exceptions:
     def test_report_outputs_have_json_and_audit_jsonl_records(self):
         report = {
             "schema_version": "1.0",
-            "tool": "AWS SentinelForge",
+            "tool": "AWS AegisForge",
             "scan": {"account_id": "123456789012", "region": "us-east-1"},
             "risk": calculate_risk([]),
             "security_summary": {"overall_posture": {"status": "FINDINGS_PRESENT"}},
@@ -1450,7 +1450,7 @@ exceptions:
 
     def test_remediator_defaults_to_dry_run_and_requires_allowlist(self):
         session = FakeSession()
-        with patch.dict(os.environ, {"SENTINELFORGE_REMEDIATION_BUCKETS": "example-bucket"}):
+        with patch.dict(os.environ, {"AEGISFORGE_REMEDIATION_BUCKETS": "example-bucket"}):
             with tempfile.TemporaryDirectory() as directory:
                 audit_path = Path(directory) / "audit.jsonl"
                 result = remediate_s3_default_encryption(
@@ -1469,7 +1469,7 @@ exceptions:
 
     def test_remediator_apply_requires_dual_confirmation_and_account_match(self):
         session = FakeSession()
-        with patch.dict(os.environ, {"SENTINELFORGE_REMEDIATION_BUCKETS": "example-bucket"}):
+        with patch.dict(os.environ, {"AEGISFORGE_REMEDIATION_BUCKETS": "example-bucket"}):
             with self.assertRaisesRegex(ValueError, "exact"):
                 remediate_s3_default_encryption(
                     "example-bucket",
@@ -1496,7 +1496,7 @@ exceptions:
 
     def test_remediator_rejects_bucket_outside_approved_region(self):
         session = FakeSession(bucket_region="us-west-2")
-        with patch.dict(os.environ, {"SENTINELFORGE_REMEDIATION_BUCKETS": "example-bucket"}):
+        with patch.dict(os.environ, {"AEGISFORGE_REMEDIATION_BUCKETS": "example-bucket"}):
             with self.assertRaisesRegex(ValueError, "outside the approved region"):
                 remediate_s3_default_encryption(
                     "example-bucket",
@@ -1511,7 +1511,7 @@ exceptions:
 
     def test_remediator_applies_only_to_allowlisted_bucket_and_audits_change(self):
         session = FakeSession()
-        with patch.dict(os.environ, {"SENTINELFORGE_REMEDIATION_BUCKETS": "example-bucket"}):
+        with patch.dict(os.environ, {"AEGISFORGE_REMEDIATION_BUCKETS": "example-bucket"}):
             with tempfile.TemporaryDirectory() as directory:
                 audit_path = Path(directory) / "audit.jsonl"
                 result = remediate_s3_default_encryption(
@@ -1538,8 +1538,8 @@ exceptions:
     def test_remediator_refuses_protected_resource_and_logs_actor(self):
         session = FakeSession()
         env = {
-            "SENTINELFORGE_REMEDIATION_BUCKETS": "honeypot-soc-dev-audit",
-            "SENTINELFORGE_PROTECTED_RESOURCE_PATTERNS": ("arn:aws:s3:::honeypot-soc-dev-audit"),
+            "AEGISFORGE_REMEDIATION_BUCKETS": "honeypot-soc-dev-audit",
+            "AEGISFORGE_PROTECTED_RESOURCE_PATTERNS": ("arn:aws:s3:::honeypot-soc-dev-audit"),
         }
         with patch.dict(os.environ, env):
             with tempfile.TemporaryDirectory() as directory:
@@ -1566,7 +1566,7 @@ exceptions:
         session.s3.get_bucket_website = lambda **_request: {
             "IndexDocument": {"Suffix": "index.html"}
         }
-        with patch.dict(os.environ, {"SENTINELFORGE_REMEDIATION_BUCKETS": "example-bucket"}):
+        with patch.dict(os.environ, {"AEGISFORGE_REMEDIATION_BUCKETS": "example-bucket"}):
             with tempfile.TemporaryDirectory() as directory:
                 audit_path = Path(directory) / "audit.jsonl"
                 with self.assertRaisesRegex(ValueError, "website"):
@@ -1585,7 +1585,7 @@ exceptions:
 
     def test_remediation_can_rollback_captured_prechange_state(self):
         session = FakeSession()
-        with patch.dict(os.environ, {"SENTINELFORGE_REMEDIATION_BUCKETS": "example-bucket"}):
+        with patch.dict(os.environ, {"AEGISFORGE_REMEDIATION_BUCKETS": "example-bucket"}):
             with tempfile.TemporaryDirectory() as directory:
                 rollback_path = Path(directory) / "rollback.json"
                 audit_path = Path(directory) / "audit.jsonl"
@@ -1626,7 +1626,7 @@ exceptions:
         session.s3.versioning = {"Status": "Suspended"}
         with patch.dict(
             os.environ,
-            {"SENTINELFORGE_REMEDIATION_BUCKETS": "example-bucket"},
+            {"AEGISFORGE_REMEDIATION_BUCKETS": "example-bucket"},
         ):
             with tempfile.TemporaryDirectory() as directory:
                 public = remediate_s3_public_access_block(
@@ -1688,7 +1688,7 @@ exceptions:
                 "CreateDate": datetime(2024, 1, 1, tzinfo=timezone.utc),
             }
         ]
-        with patch.dict(os.environ, {"SENTINELFORGE_REMEDIATION_IAM_ROLES": "app"}):
+        with patch.dict(os.environ, {"AEGISFORGE_REMEDIATION_IAM_ROLES": "app"}):
             with tempfile.TemporaryDirectory() as directory:
                 rollback_path = Path(directory) / "rollback.json"
                 audit_path = Path(directory) / "audit.jsonl"
@@ -1760,7 +1760,7 @@ exceptions:
                 }
             ],
         }
-        with patch.dict(os.environ, {"SENTINELFORGE_REMEDIATION_IAM_ROLES": "app"}):
+        with patch.dict(os.environ, {"AEGISFORGE_REMEDIATION_IAM_ROLES": "app"}):
             with tempfile.TemporaryDirectory() as directory:
                 policy_path = Path(directory) / "trust-policy.json"
                 rollback_path = Path(directory) / "rollback.json"
@@ -1844,8 +1844,8 @@ exceptions:
 
     def test_iam_role_remediation_requires_exact_role_allowlist(self):
         session = FakeSession()
-        with patch.dict(os.environ, {"SENTINELFORGE_REMEDIATION_IAM_ROLES": ""}):
-            with self.assertRaisesRegex(ValueError, "not in SENTINELFORGE_REMEDIATION_IAM_ROLES"):
+        with patch.dict(os.environ, {"AEGISFORGE_REMEDIATION_IAM_ROLES": ""}):
+            with self.assertRaisesRegex(ValueError, "not in AEGISFORGE_REMEDIATION_IAM_ROLES"):
                 remediate_iam_role_policy_attachment(
                     role_name="app",
                     policy_arn="arn:aws:iam::123456789012:policy/legacy-admin",

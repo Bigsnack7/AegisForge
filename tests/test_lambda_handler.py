@@ -3,7 +3,7 @@ import os
 import unittest
 from unittest.mock import patch
 
-from sentinelforge.lambda_handler import lambda_handler, publish_scan_report
+from aegisforge.lambda_handler import lambda_handler, publish_scan_report
 
 
 class LambdaHandlerTests(unittest.TestCase):
@@ -19,23 +19,23 @@ class LambdaHandlerTests(unittest.TestCase):
         with patch.dict(
             os.environ,
             {
-                "REPORT_BUCKET": "sentinelforge-reports",
-                "REPORT_KEY_PREFIX": "sentinelforge",
+                "REPORT_BUCKET": "aegisforge-reports",
+                "REPORT_KEY_PREFIX": "aegisforge",
             },
-        ), patch("sentinelforge.lambda_handler.boto3.client") as client:
+        ), patch("aegisforge.lambda_handler.boto3.client") as client:
             s3 = client.return_value
             keys = publish_scan_report(report)
 
-        self.assertEqual(keys["latest_key"], "sentinelforge/latest.json")
+        self.assertEqual(keys["latest_key"], "aegisforge/latest.json")
         self.assertEqual(s3.put_object.call_count, 2)
         latest_call = s3.put_object.call_args_list[-1].kwargs
-        self.assertEqual(latest_call["Bucket"], "sentinelforge-reports")
-        self.assertEqual(latest_call["Key"], "sentinelforge/latest.json")
+        self.assertEqual(latest_call["Bucket"], "aegisforge-reports")
+        self.assertEqual(latest_call["Key"], "aegisforge/latest.json")
         self.assertEqual(latest_call["ContentType"], "application/json")
         self.assertEqual(latest_call["ServerSideEncryption"], "AES256")
 
-    @patch("sentinelforge.lambda_handler.publish_scan_report")
-    @patch("sentinelforge.lambda_handler.scan_account")
+    @patch("aegisforge.lambda_handler.publish_scan_report")
+    @patch("aegisforge.lambda_handler.scan_account")
     def test_lambda_handler_returns_report_summary(self, scan_account, publish):
         scan_account.return_value = {
             "scan": {"account_id": "123456789012", "region": "us-east-1"},
@@ -43,8 +43,8 @@ class LambdaHandlerTests(unittest.TestCase):
             "findings": [{}, {}],
         }
         publish.return_value = {
-            "latest_key": "sentinelforge/latest.json",
-            "dated_key": "sentinelforge/history/123456789012/report.json",
+            "latest_key": "aegisforge/latest.json",
+            "dated_key": "aegisforge/history/123456789012/report.json",
         }
 
         result = lambda_handler({}, object())

@@ -259,7 +259,7 @@ variable "audit_log_retention_days" {
 }
 
 variable "enable_cloud_scanner" {
-  description = "Deploy the scheduled read-only SentinelForge Lambda scanner and private report bucket."
+  description = "Deploy the scheduled read-only AegisForge Lambda scanner and private report bucket."
   type        = bool
   default     = false
 }
@@ -276,7 +276,7 @@ variable "cloud_scanner_schedule" {
 }
 
 variable "cloud_scanner_report_retention_days" {
-  description = "Lifecycle retention for dated and latest SentinelForge S3 reports."
+  description = "Lifecycle retention for dated and latest AegisForge S3 reports."
   type        = number
   default     = 90
 

@@ -1,6 +1,6 @@
 import json
 
-from sentinelforge.models import Finding
+from aegisforge.models import Finding
 
 
 def _statements(document: object) -> list[dict]:

@@ -1,8 +1,8 @@
 from collections import Counter
 from collections.abc import Iterable
 
-from sentinelforge.models import Finding
-from sentinelforge.policy import load_severity_policy, normalized_severity
+from aegisforge.models import Finding
+from aegisforge.policy import load_severity_policy, normalized_severity
 
 
 def calculate_risk(findings: Iterable[Finding]) -> dict[str, object]:

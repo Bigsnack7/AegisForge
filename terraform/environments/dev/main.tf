@@ -118,8 +118,8 @@ module "security" {
   instance_ids = local.instance_ids
 }
 
-module "sentinelforge" {
-  source = "../../modules/sentinelforge"
+module "aegisforge" {
+  source = "../../modules/aegisforge"
 
   name_prefix           = local.name_prefix
   aws_region            = var.aws_region

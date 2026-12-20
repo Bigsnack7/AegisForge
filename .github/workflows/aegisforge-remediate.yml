@@ -1,4 +1,4 @@
-name: SentinelForge guarded S3 remediation
+name: AegisForge guarded S3 remediation
 
 on:
   workflow_dispatch:
@@ -41,7 +41,7 @@ jobs:
       contents: read
       id-token: write
     env:
-      SENTINELFORGE_REMEDIATION_BUCKETS: ${{ vars.SENTINELFORGE_REMEDIATION_BUCKETS }}
+      AEGISFORGE_REMEDIATION_BUCKETS: ${{ vars.AEGISFORGE_REMEDIATION_BUCKETS }}
       TARGET_BUCKET: ${{ inputs.bucket }}
       EXPECTED_ACCOUNT: ${{ inputs.expected_account }}
       REASON: ${{ inputs.reason }}
@@ -57,7 +57,7 @@ jobs:
             echo "Confirmation must exactly match APPLY S3 ENCRYPTION." >&2
             exit 1
           fi
-          if [ -z "$SENTINELFORGE_REMEDIATION_BUCKETS" ]; then
+          if [ -z "$AEGISFORGE_REMEDIATION_BUCKETS" ]; then
             echo "No remediation bucket allowlist is configured." >&2
             exit 1
           fi
@@ -70,14 +70,14 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install SentinelForge
+      - name: Install AegisForge
         run: python -m pip install --disable-pip-version-check .
 
       - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a
         with:
-          role-to-assume: ${{ vars.SENTINELFORGE_REMEDIATOR_ROLE_ARN }}
+          role-to-assume: ${{ vars.AEGISFORGE_REMEDIATOR_ROLE_ARN }}
           aws-region: us-east-1
-          role-session-name: sentinelforge-remediate-${{ github.run_id }}
+          role-session-name: aegisforge-remediate-${{ github.run_id }}
 
       - name: Apply S3 default encryption to the confirmed bucket
         run: |
@@ -85,7 +85,7 @@ jobs:
           if [ "$CONFIRM_DEPENDENCY" = "true" ]; then
             dependency_flag="--confirm-dependency"
           fi
-          python -m sentinelforge remediate s3-default-encryption \
+          python -m aegisforge remediate s3-default-encryption \
             --mode apply \
             --bucket "$TARGET_BUCKET" \
             --expected-account "$EXPECTED_ACCOUNT" \
@@ -96,15 +96,15 @@ jobs:
             $dependency_flag \
             --apply \
             --published \
-            --rollback-out sentinelforge-rollback.json \
-            --audit-out sentinelforge-remediation.jsonl
+            --rollback-out aegisforge-rollback.json \
+            --audit-out aegisforge-remediation.jsonl
 
       - name: Upload remediation audit record
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: sentinelforge-remediation-${{ github.run_id }}
-          path: sentinelforge-remediation.jsonl
+          name: aegisforge-remediation-${{ github.run_id }}
+          path: aegisforge-remediation.jsonl
           if-no-files-found: warn
           retention-days: 90
 
@@ -112,7 +112,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: sentinelforge-rollback-${{ github.run_id }}
-          path: sentinelforge-rollback.json
+          name: aegisforge-rollback-${{ github.run_id }}
+          path: aegisforge-rollback.json
           if-no-files-found: warn
           retention-days: 90

@@ -3,7 +3,7 @@ provider "aws" {
 
   default_tags {
     tags = {
-      Project     = "SentinelForge"
+      Project     = "AegisForge"
       Environment = "live-fixture"
       ManagedBy   = "Terraform"
       FixtureOnly = "true"
@@ -15,7 +15,7 @@ provider "aws" {
 data "aws_caller_identity" "current" {}
 
 locals {
-  prefix = "sentinelforge-fixture-${var.fixture_suffix}"
+  prefix = "aegisforge-fixture-${var.fixture_suffix}"
 }
 
 resource "aws_security_group" "open_ssh" {

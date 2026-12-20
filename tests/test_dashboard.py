@@ -10,8 +10,8 @@ from unittest.mock import patch
 
 from fastapi import HTTPException, Request
 
-from sentinelforge.cli import main
-from sentinelforge.dashboard import (
+from aegisforge.cli import main
+from aegisforge.dashboard import (
     create_app,
     import_investigation_report,
     import_remediation_audit,
@@ -26,7 +26,7 @@ ACCOUNT_ID = "123456789012"
 def scan_report():
     return {
         "schema_version": "1.2",
-        "tool": "AWS SentinelForge",
+        "tool": "AWS AegisForge",
         "scan": {
             "account_id": ACCOUNT_ID,
             "region": "us-east-1",
@@ -164,7 +164,7 @@ class DashboardTests(unittest.TestCase):
             report = scan_report()
             for finding in report["findings"]:
                 finding["disposition"] = "FINDING"
-            with patch("sentinelforge.scanner.scan_account", return_value=report) as scan:
+            with patch("aegisforge.scanner.scan_account", return_value=report) as scan:
                 result = scan_endpoint(request)
 
             scan.assert_called_once_with(region="us-east-1")

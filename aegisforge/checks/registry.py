@@ -1,11 +1,11 @@
-from sentinelforge.checks.base import Check, CheckContext
-from sentinelforge.checks.cloudtrail import scan_cloudtrail
-from sentinelforge.checks.ec2 import scan_ec2
-from sentinelforge.checks.iam import scan_iam
-from sentinelforge.checks.kms import scan_kms
-from sentinelforge.checks.s3 import scan_s3
-from sentinelforge.checks.vpc import scan_vpc
-from sentinelforge.models import Finding
+from aegisforge.checks.base import Check, CheckContext
+from aegisforge.checks.cloudtrail import scan_cloudtrail
+from aegisforge.checks.ec2 import scan_ec2
+from aegisforge.checks.iam import scan_iam
+from aegisforge.checks.kms import scan_kms
+from aegisforge.checks.s3 import scan_s3
+from aegisforge.checks.vpc import scan_vpc
+from aegisforge.models import Finding
 
 
 class S3Check:

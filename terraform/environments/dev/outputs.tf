@@ -29,14 +29,14 @@ output "cloudtrail_bucket_name" {
   value = module.security.cloudtrail_bucket_name
 }
 
-output "sentinelforge_reports_bucket_name" {
-  value = module.sentinelforge.reports_bucket_name
+output "aegisforge_reports_bucket_name" {
+  value = module.aegisforge.reports_bucket_name
 }
 
-output "sentinelforge_scanner_function_name" {
-  value = module.sentinelforge.scanner_function_name
+output "aegisforge_scanner_function_name" {
+  value = module.aegisforge.scanner_function_name
 }
 
-output "sentinelforge_latest_report_key" {
-  value = module.sentinelforge.latest_report_key
+output "aegisforge_latest_report_key" {
+  value = module.aegisforge.latest_report_key
 }

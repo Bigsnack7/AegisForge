@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 from typing import Any, Protocol
 
-from sentinelforge.models import Finding
+from aegisforge.models import Finding
 
 
 @dataclass(frozen=True)
