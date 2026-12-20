@@ -2,7 +2,7 @@
 
 **A Cloud Security Posture Management and DevSecOps platform for AWS — with the existing Linux, web, and Windows honeypots as the first audited workload.**
 
-> **At a glance:** read-only AWS posture scanning · transparent risk scoring · JSON/JSONL evidence · severity gates · guarded reversible remediation · bounded Terraform delivery · explicit live-evidence labels.
+> **At a glance:** read-only AWS posture scanning · optional local scan button or scheduled Lambda scans · private S3 reports · transparent risk scoring · guarded reversible remediation · explicit live-evidence labels.
 
 ![Status](https://img.shields.io/badge/status-offline%20validated%2C%20live%20AWS%20pending-orange)
 ![Terraform](https://img.shields.io/badge/Terraform-1.10%2B-7B42BC?logo=terraform&logoColor=white)
@@ -34,7 +34,8 @@ The implementation package is currently named `sentinelforge`; moving or renamin
 | KMS | Eligible customer-managed key rotation and wildcard-principal key policies |
 | Risk | CRITICAL/HIGH fail, MEDIUM warn, LOW/INFORMATIONAL report, with finding deduplication |
 | Reporting | Scan JSON/JSONL and investigation JSON, internal posture summary, coverage gaps, framework-mapping status, and masked CI artifacts |
-| Dashboard | Loopback-only FastAPI + SQLite dashboard for imported scan, investigation, and remediation reports; shows source coverage and timeline |
+| Dashboard | Loopback-only FastAPI + SQLite dashboard for imported reports, optional confirmed local scans, and optional S3 report imports |
+| Scheduled scanning | Optional Terraform-managed EventBridge schedule, read-only Lambda scanner, and private versioned S3 report bucket; disabled by default |
 | Remediation | Dry-run-first reversible fixes with rollback capture, protected-resource deny-list, exact confirmations, and audit JSONL |
 | IaC/CI | Checkov, TFLint, Trivy config scan, Gitleaks, pip-audit, Terraform fmt/validate, Ruff, pytest, and AegisForge policy enforcement |
 
@@ -94,10 +95,11 @@ Mock/unit tests prove code paths and error handling only. They do not prove AWS 
 
 ## Validation status
 
-- `python -m pytest -q`: 101 passed, 58 subtests passed.
-- Ruff passed for the changed Python files. The full Ruff run still reports five
-  pre-existing findings in untouched `terraform/tests` files.
-- `terraform fmt -check -recursive` and `terraform -chdir=terraform validate` passed.
+- `python -m pytest -q`: 107 passed, 58 subtests passed.
+- `python -m ruff check sentinelforge tests`: passed.
+- `terraform fmt -recursive`: passed. Terraform validation is pending: local
+  provider initialization could not complete because AWS credentials were
+  invalid and the archive provider was unavailable.
 - The opt-in live-fixture Terraform root was not applied.
 - Live STS identity, permission-denial, fixture scan/remediation/rollback, post-teardown residue, and redacted AWS CLI evidence remain open.
 - Gitleaks pre-commit environment setup remains incomplete locally; its CI action is configured.
@@ -176,8 +178,8 @@ python -m sentinelforge dashboard `
 ```
 
 It binds to `127.0.0.1` by default, masks AWS account IDs in the UI, and serves
-read-only pages at `http://127.0.0.1:8000`. Only loopback binding is supported;
-do not expose this unauthenticated local dashboard to a network.
+the dashboard at `http://127.0.0.1:8000`. Only loopback binding is supported;
+do not expose this unauthenticated dashboard to a network.
 The dashboard also provides latest-report exports in JSON, JSONL, CSV (findings),
 and self-contained HTML. CSV formula-leading cells are escaped.
 To show the **Run AWS scan** button, explicitly enable local live scanning:
@@ -197,8 +199,7 @@ For dashboard imports, create scan and investigation reports locally without
 The CI workflow continues to upload masked artifacts, which the dashboard
 intentionally rejects. The dashboard shows the latest scan and matching
 investigation for that account, including timeline entries and
-CloudWatch/CloudTrail coverage status and errors; it does not query AWS or
-perform remediation unless the local scan button is enabled and used.
+CloudWatch/CloudTrail coverage status and errors.
 
 To include the Terraform web honeypot's access telemetry in an investigation:
 
@@ -254,15 +255,16 @@ flowchart LR
     RemediationWorkflow["Manually approved remediation"]
   end
 
-  subgraph Trust["Separate OIDC roles"]
+  subgraph Trust["Separate execution and OIDC roles"]
     OIDC["GitHub IAM OIDC"]
     ScannerRole["Read-only scanner role"]
+    LambdaRole["Scheduled scanner Lambda role<br/>read-only + report write"]
     TerraformRole["Terraform deployment role(s)"]
     RemediatorRole["Restricted remediator role"]
   end
 
   subgraph Platform["AegisForge Python package: sentinelforge"]
-    Session["Scan workflow boto3 session<br/>short-lived credentials"]
+    Session["Boto3 credential providers<br/>OIDC · Lambda role · local chain"]
     Scanner["Posture scanner<br/>read-only wrapper + check registry"]
     Investigator["Local investigation CLI<br/>boto3 default credential chain"]
     Policy["Severity / exception / reporting policy"]
@@ -270,7 +272,7 @@ flowchart LR
     LocalReports["Local full-account-ID reports"]
     MaskedReports["Masked CI artifacts"]
     Remediator["Plan / explicitly approved apply<br/>rollback capture + verification"]
-    Dashboard["Local dashboard<br/>FastAPI + SQLite · loopback only"]
+    Dashboard["Local dashboard<br/>FastAPI + SQLite · optional live scan / S3 import"]
   end
 
   subgraph AWS["AWS account / configured region"]
@@ -278,6 +280,9 @@ flowchart LR
     PostureResources["S3 / EC2 / EBS / VPC / CloudTrail / KMS"]
     TrailEvents["CloudTrail Event History<br/>management events"]
     WebLogs["CloudWatch Logs<br/>honeypot web access group"]
+    EventSchedule["Optional EventBridge schedule"]
+    ScannerLambda["Optional scheduled scanner Lambda"]
+    ReportBucket["Private versioned report bucket"]
     subgraph HoneypotLab["FIRST AUDITED WORKLOAD · Terraform Honeypot Lab"]
       direction LR
       CowrieSG["Cowrie security group<br/>TCP 22 accepted risk"]
@@ -302,10 +307,14 @@ flowchart LR
   TerraformWorkflow -->|"id-token: write"| OIDC
   RemediationWorkflow -->|"id-token: write"| OIDC
   OIDC --> ScannerRole
+  LambdaRole --> ScannerLambda
   OIDC --> TerraformRole
   OIDC --> RemediatorRole
   ScannerRole -->|"short-lived credentials"| Session
   Session --> Scanner
+  Dashboard -->|"same-origin POST /api/scan when enabled"| Scanner
+  EventSchedule --> ScannerLambda
+  ScannerLambda -->|"role credentials"| Session
   Scanner --> Identity
   Scanner -->|"read-only posture checks"| PostureResources
   Scanner -->|"checks exposure configuration"| CowrieSG
@@ -321,6 +330,8 @@ flowchart LR
   Reports -->|"local default"| LocalReports
   Reports -->|"CI uses --published"| MaskedReports
   LocalReports -->|"explicit local import"| Dashboard
+  ScannerLambda -->|"dated + latest reports"| ReportBucket
+  ReportBucket -->|"optional S3 report import"| Dashboard
   Dashboard -->|"SQLite + JSON/JSONL/CSV/HTML exports"| Operator
   TerraformRole -->|"approved infrastructure changes"| PostureResources
   TerraformRole --> WebLogs
@@ -332,25 +343,34 @@ flowchart LR
 ```
 
 The posture scanner and investigator use read-only APIs; web-log ingestion is
-opt-in. Remediation and Terraform deployment use separate roles and require
-their respective approvals. Dashboard imports are local and do not call AWS.
-The scheduled scanner workflow does not automatically run investigations.
+opt-in. The dashboard's local scan button is hidden unless explicitly enabled;
+when used, it makes read-only calls from the local Python process. The optional
+scheduled scanner uses a separate Lambda role and private S3 reports.
+Remediation and Terraform deployment use separate roles and require their
+respective approvals. Dashboard file imports are local, while S3 import makes
+one read request when the dashboard starts. The scheduled scanner workflow does
+not automatically run investigations.
 The diagram shows intended Terraform-defined paths, not proof that resources,
 OIDC trust, permissions, or log delivery are currently live. Honeypot listener
 exposures are recorded as accepted risks, not proof that the workload is secure.
 
 ### Cloud-native scheduled scanner
 
-Set `enable_cloud_scanner=true` to deploy the optional cloud-native scan path:
+Set `enable_cloud_scanner=true` to plan the optional cloud-native scan path:
 
 ```powershell
-terraform apply -var='enable_cloud_scanner=true' -var='cloud_scanner_schedule=rate(1 hour)'
+terraform plan -var='enable_cloud_scanner=true' -var='cloud_scanner_schedule=rate(1 hour)'
 ```
+
+Use the existing private tfvars for other required Terraform inputs. Review the
+plan and account-specific costs before applying it.
 
 Terraform creates a private, versioned, TLS-only S3 report bucket, a Lambda
 scanner with a dedicated read-only role, and an EventBridge schedule. The Lambda
 uses the existing `sentinelforge.scanner` implementation, writes dated reports
 and `sentinelforge/latest.json`, and cannot call remediation APIs.
+This optional path has not been applied or live-verified; the local Terraform
+provider validation is also pending.
 
 The reports contain full AWS account IDs, so keep the bucket private and handle
 downloads as sensitive local files. Read the latest report into the loopback-only
@@ -362,8 +382,13 @@ python -m sentinelforge dashboard `
   --s3-key sentinelforge/latest.json
 ```
 
-The dashboard downloads the object once at startup; it does not start the
-scanner or perform remediation.
+The dashboard downloads the object once at startup; this import option does not
+schedule or start the cloud scanner, and the dashboard does not perform
+remediation. The optional local **Run AWS scan** button is separate; enable it
+with `--enable-live-scan` as described above. Keep the report bucket private
+because reports contain full account IDs. Lambda, EventBridge, CloudWatch Logs,
+and S3 usage may incur charges; review current pricing before enabling the
+feature.
 
 ## Live fixture and teardown policy
 
