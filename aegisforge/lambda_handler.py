@@ -157,8 +157,12 @@ def _policy_is_public(policy: dict[str, Any] | None) -> bool:
         if not isinstance(statement, dict) or statement.get("Effect") != "Allow":
             continue
         principal = statement.get("Principal")
-        if principal == "*" or (isinstance(principal, dict) and "*" in principal.values()):
+        if principal == "*":
             return True
+        if isinstance(principal, dict):
+            for value in principal.values():
+                if value == "*" or (isinstance(value, list) and "*" in value):
+                    return True
     return False
 
 
@@ -188,9 +192,9 @@ def _bucket_pab(s3: Any, bucket: str) -> dict[str, Any] | None:
         raise
 
 
-def _account_pab(s3: Any, account: str) -> dict[str, Any] | None:
+def _account_pab(s3control: Any, account: str) -> dict[str, Any] | None:
     try:
-        response = s3.get_account_public_access_block(AccountId=account)
+        response = s3control.get_public_access_block(AccountId=account)
         config = response.get("PublicAccessBlockConfiguration")
         return config if isinstance(config, dict) else None
     except ClientError as exc:
@@ -214,8 +218,8 @@ def _put_bucket_pab(s3: Any, bucket: str) -> None:
     )
 
 
-def _put_account_pab(s3: Any, account: str) -> None:
-    s3.put_account_public_access_block(
+def _put_account_pab(s3control: Any, account: str) -> None:
+    s3control.put_public_access_block(
         AccountId=account,
         PublicAccessBlockConfiguration={
             "BlockPublicAcls": True,
@@ -229,6 +233,10 @@ def _put_account_pab(s3: Any, account: str) -> None:
 def _port_specs(specs: list[str]) -> list[tuple[int, int]]:
     result: list[tuple[int, int]] = []
     for spec in specs:
+        normalized = spec.strip().lower()
+        if normalized in ("all", "all traffic", "-1"):
+            result.append((-1, -1))
+            continue
         if "-" in spec:
             start, end = (int(item) for item in spec.split("-", 1))
         else:
@@ -241,6 +249,8 @@ def _port_specs(specs: list[str]) -> list[tuple[int, int]]:
 
 def _permission_matches_ports(permission: dict[str, Any], specs: list[tuple[int, int]]) -> bool:
     protocol = str(permission.get("IpProtocol", "-1"))
+    if any(start == -1 for start, _ in specs):
+        return True
     if protocol == "-1":
         return True
     start = permission.get("FromPort")
@@ -274,6 +284,7 @@ def _audit_outcome(detail: dict[str, Any], outcome: dict[str, Any]) -> None:
     now = datetime.now(timezone.utc)
     event_id = str(detail.get("eventID") or now.strftime("%Y%m%dT%H%M%S%fZ"))
     key = f"{prefix}/{now:%Y/%m/%d}/{event_id}.json"
+    outcome["reportS3Key"] = key
     _client("s3").put_object(
         Bucket=bucket,
         Key=key,
@@ -281,6 +292,12 @@ def _audit_outcome(detail: dict[str, Any], outcome: dict[str, Any]) -> None:
         ContentType="application/json",
         ServerSideEncryption="AES256",
     )
+
+
+def _mask_account(account: str) -> str:
+    if account.isdigit() and len(account) == 12:
+        return f"****-****-{account[-4:]}"
+    return "unknown"
 
 
 def _publish_outcome(outcome: dict[str, Any]) -> None:
@@ -297,7 +314,7 @@ def _publish_outcome(outcome: dict[str, Any]) -> None:
 def _base_outcome(detail: dict[str, Any], event_name: str, action: str) -> dict[str, Any]:
     return {
         "severity": "HIGH",
-        "account": str(detail.get("recipientAccountId") or "unknown"),
+        "account": _mask_account(str(detail.get("recipientAccountId") or "")),
         "region": str(detail.get("awsRegion") or os.environ.get("AWS_REGION", "unknown")),
         "resource": _resource(detail, event_name),
         "actor": _user_identity(detail),
@@ -308,7 +325,6 @@ def _base_outcome(detail: dict[str, Any], event_name: str, action: str) -> dict[
 
 
 def _handle_s3(detail: dict[str, Any], event_name: str) -> tuple[str, str]:
-    s3 = _client("s3")
     params = _request_parameters(detail)
     account = str(detail.get("recipientAccountId") or "")
     bucket_allowlist = _csv_env("S3_ALLOWLIST_BUCKETS")
@@ -318,14 +334,16 @@ def _handle_s3(detail: dict[str, Any], event_name: str) -> tuple[str, str]:
     if event_name in ("PutAccountPublicAccessBlock", "DeleteAccountPublicAccessBlock"):
         if account and account in account_allowlist:
             return "ALLOWLISTED", "account is allowlisted"
-        config = _account_pab(s3, account)
+        s3control = _client("s3control")
+        config = _account_pab(s3control, account)
         if _bpa_all_true(config or {}):
             return "SAFE", "account public access block is fully enabled"
         if _dry_run():
             return "DRY_RUN", "account public access block would be restored"
-        _put_account_pab(s3, account)
+        _put_account_pab(s3control, account)
         return "REMEDIATED", "account public access block restored"
 
+    s3 = _client("s3")
     if not bucket:
         return "ALERT_ONLY", "bucket name unavailable"
     if bucket in bucket_allowlist:
@@ -372,8 +390,27 @@ def _handle_security_group(detail: dict[str, Any], event_name: str) -> tuple[str
     if not groups:
         return "SAFE", "security group no longer exists"
 
+    group = groups[0]
+    protected_ids = set(_json_env("PROTECTED_SECURITY_GROUP_IDS"))
+    protected_names = set(_json_env("PROTECTED_SECURITY_GROUP_NAMES"))
+    protected = (
+        str(group.get("GroupId")) in protected_ids
+        or str(group.get("GroupName")) in protected_names
+    )
+    protected_ports = {22, 80, 3389, 445}
+
     offending: list[dict[str, Any]] = []
-    for permission in groups[0].get("IpPermissions", []):
+    for permission in group.get("IpPermissions", []):
+        if protected:
+            protocol = str(permission.get("IpProtocol", "-1"))
+            if protocol == "-1":
+                continue
+            rule_start = permission.get("FromPort")
+            rule_end = permission.get("ToPort")
+            if rule_start is not None and rule_end is not None:
+                start, end = int(rule_start), int(rule_end)
+                if any(start <= port <= end for port in protected_ports):
+                    continue
         if not _permission_matches_ports(permission, port_specs):
             continue
         public_permission = _public_permission(permission)
@@ -412,7 +449,13 @@ def process_cloudtrail_event(event: dict[str, Any], context: Any | None = None) 
     if event_name not in CLOUDTRAIL_EVENTS:
         return {"status": "IGNORED", "reason": "event not in response allowlist"}
     if _is_failed(detail):
-        return {"status": "IGNORED", "reason": "CloudTrail records failed API call"}
+        outcome = _base_outcome(detail, event_name, "FAILED_API_CALL")
+        outcome["severity"] = "MEDIUM"
+        outcome["actionTaken"] = "FAILED_API_CALL"
+        outcome["reason"] = "CloudTrail records failed API call"
+        _audit_outcome(detail, outcome)
+        _publish_outcome(outcome)
+        return outcome
 
     execution_role = os.environ.get("EXECUTION_ROLE_ARN")
     issuer = _session_issuer(detail)

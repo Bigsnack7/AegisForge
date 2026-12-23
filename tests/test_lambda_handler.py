@@ -122,8 +122,80 @@ class CloudTrailResponseTests(unittest.TestCase):
                 cloudtrail_event(errorCode="AccessDenied")
             )
 
-        self.assertEqual(outcome["status"], "IGNORED")
+        self.assertEqual(outcome["actionTaken"], "FAILED_API_CALL")
         client.assert_not_called()
+
+    def test_account_pab_uses_s3control_and_is_remediated(self):
+        s3control = Mock()
+        s3control.get_public_access_block.return_value = {
+            "PublicAccessBlockConfiguration": {
+                "BlockPublicAcls": False,
+                "IgnorePublicAcls": False,
+                "BlockPublicPolicy": False,
+                "RestrictPublicBuckets": False,
+            }
+        }
+        event = cloudtrail_event(
+            "DeleteAccountPublicAccessBlock",
+            requestParameters={},
+        )
+        with patch.dict(
+            os.environ,
+            {"DRY_RUN": "false", "S3_ALLOWLIST_ACCOUNTS": "", "S3_ALLOWLIST_BUCKETS": ""},
+            clear=False,
+        ), patch("aegisforge.lambda_handler.boto3.client", return_value=s3control):
+            outcome = process_cloudtrail_event(event)
+
+        s3control.get_public_access_block.assert_called_once_with(AccountId="123456789012")
+        s3control.put_public_access_block.assert_called_once()
+        self.assertEqual(outcome["actionTaken"], "REMEDIATED")
+
+    def test_honeypot_security_group_is_protected(self):
+        ec2 = Mock()
+        ec2.describe_security_groups.return_value = {
+            "SecurityGroups": [{
+                "GroupId": "sg-decoy",
+                "GroupName": "lab-linux-honeypot",
+                "IpPermissions": [{
+                    "IpProtocol": "tcp",
+                    "FromPort": 22,
+                    "ToPort": 22,
+                    "IpRanges": [{"CidrIp": "0.0.0.0/0"}],
+                }],
+            }]
+        }
+        event = cloudtrail_event(
+            "AuthorizeSecurityGroupIngress",
+            requestParameters={"groupId": "sg-decoy"},
+        )
+        event["detail"]["eventSource"] = "ec2.amazonaws.com"
+        with patch.dict(
+            os.environ,
+            {
+                "DRY_RUN": "false",
+                "SG_PORTS": '["22"]',
+                "PROTECTED_SECURITY_GROUP_IDS": '["sg-decoy"]',
+                "PROTECTED_SECURITY_GROUP_NAMES": '["lab-linux-honeypot"]',
+            },
+            clear=False,
+        ), patch("aegisforge.lambda_handler.boto3.client", return_value=ec2):
+            outcome = process_cloudtrail_event(event)
+
+        ec2.revoke_security_group_ingress.assert_not_called()
+        self.assertEqual(outcome["actionTaken"], "SAFE")
+
+    def test_public_policy_list_principal_is_detected(self):
+        from aegisforge.lambda_handler import _policy_is_public
+
+        self.assertTrue(_policy_is_public({
+            "Statement": [{"Effect": "Allow", "Principal": {"AWS": ["*"]}}],
+        }))
+
+    def test_all_traffic_permission_matches(self):
+        from aegisforge.lambda_handler import _port_specs, _permission_matches_ports
+
+        specs = _port_specs(["all traffic"])
+        self.assertTrue(_permission_matches_ports({"IpProtocol": "-1"}, specs))
 
     def test_self_triggered_event_is_skipped(self):
         role_arn = "arn:aws:iam::123456789012:role/lab-cloudtrail-response"

@@ -18,6 +18,10 @@ variable "audit_log_retention_days" {
 }
 variable "health_log_groups" { type = map(string) }
 variable "instance_ids" { type = map(string) }
+variable "protected_security_group_ids" {
+  type    = map(string)
+  default = {}
+}
 variable "enable_cloudtrail_response" {
   type    = bool
   default = false
@@ -41,8 +45,8 @@ variable "cloudtrail_response_security_group_ports" {
   validation {
     condition = alltrue([
       for spec in var.cloudtrail_response_security_group_ports :
-      can(regex("^[0-9]+(-[0-9]+)?$", spec))
+      can(regex("^([0-9]+(-[0-9]+)?|all|all traffic|-1)$", lower(spec)))
     ])
-    error_message = "Security-group ports must be integers or integer ranges such as 8000-8010."
+    error_message = "Security-group ports must be integers, ranges such as 8000-8010, or all traffic."
   }
 }

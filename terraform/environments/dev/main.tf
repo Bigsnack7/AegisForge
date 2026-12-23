@@ -110,6 +110,7 @@ module "security" {
   budget_limit_usd                          = var.budget_limit_usd
   alert_email                               = var.alert_email
   audit_log_retention_days                  = var.audit_log_retention_days
+  protected_security_group_ids              = module.networking.security_group_ids
   enable_cloudtrail_response                = var.enable_cloudtrail_response
   cloudtrail_response_dry_run               = var.cloudtrail_response_dry_run
   cloudtrail_response_s3_allowlist_buckets  = var.cloudtrail_response_s3_allowlist_buckets

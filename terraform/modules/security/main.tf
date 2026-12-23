@@ -583,6 +583,38 @@ resource "aws_sqs_queue" "cloudtrail_response_dlq" {
   sqs_managed_sse_enabled   = true
 }
 
+data "aws_iam_policy_document" "cloudtrail_response_dlq" {
+  count = var.enable_cloudtrail_response ? 1 : 0
+
+  statement {
+    sid    = "AllowEventBridgeSendFailedTargets"
+    effect = "Allow"
+    principals {
+      type        = "Service"
+      identifiers = ["events.amazonaws.com"]
+    }
+    actions   = ["sqs:SendMessage"]
+    resources = [aws_sqs_queue.cloudtrail_response_dlq[0].arn]
+    condition {
+      test     = "StringEquals"
+      variable = "aws:SourceAccount"
+      values   = [data.aws_caller_identity.current.account_id]
+    }
+    condition {
+      test     = "ArnEquals"
+      variable = "aws:SourceArn"
+      values   = [aws_cloudwatch_event_rule.cloudtrail_response[0].arn]
+    }
+  }
+}
+
+resource "aws_sqs_queue_policy" "cloudtrail_response_dlq" {
+  count = var.enable_cloudtrail_response ? 1 : 0
+
+  queue_url = aws_sqs_queue.cloudtrail_response_dlq[0].id
+  policy    = data.aws_iam_policy_document.cloudtrail_response_dlq[0].json
+}
+
 data "archive_file" "cloudtrail_response" {
   count = var.enable_cloudtrail_response ? 1 : 0
 
@@ -717,15 +749,20 @@ resource "aws_lambda_function" "cloudtrail_response" {
 
   environment {
     variables = {
-      AWS_REGION            = var.aws_region
-      EXECUTION_ROLE_ARN    = aws_iam_role.cloudtrail_response[0].arn
-      ALERT_TOPIC_ARN       = aws_sns_topic.alerts.arn
-      AUDIT_BUCKET          = aws_s3_bucket.audit.id
-      AUDIT_KEY_PREFIX      = "aegisforge/remediation"
-      DRY_RUN               = tostring(var.cloudtrail_response_dry_run)
-      S3_ALLOWLIST_BUCKETS  = join(",", var.cloudtrail_response_s3_allowlist_buckets)
-      S3_ALLOWLIST_ACCOUNTS = join(",", var.cloudtrail_response_s3_allowlist_accounts)
-      SG_PORTS              = jsonencode(var.cloudtrail_response_security_group_ports)
+      AWS_REGION                   = var.aws_region
+      EXECUTION_ROLE_ARN           = aws_iam_role.cloudtrail_response[0].arn
+      ALERT_TOPIC_ARN              = aws_sns_topic.alerts.arn
+      AUDIT_BUCKET                 = aws_s3_bucket.audit.id
+      AUDIT_KEY_PREFIX             = "aegisforge/remediation"
+      DRY_RUN                      = tostring(var.cloudtrail_response_dry_run)
+      S3_ALLOWLIST_BUCKETS         = join(",", var.cloudtrail_response_s3_allowlist_buckets)
+      S3_ALLOWLIST_ACCOUNTS        = join(",", var.cloudtrail_response_s3_allowlist_accounts)
+      SG_PORTS                     = jsonencode(var.cloudtrail_response_security_group_ports)
+      PROTECTED_SECURITY_GROUP_IDS = jsonencode(values(var.protected_security_group_ids))
+      PROTECTED_SECURITY_GROUP_NAMES = jsonencode([
+        for decoy in keys(var.protected_security_group_ids) :
+        "${var.name_prefix}-${decoy}-honeypot"
+      ])
     }
   }
 
@@ -783,6 +820,8 @@ resource "aws_cloudwatch_event_target" "cloudtrail_response_lambda" {
   dead_letter_config {
     arn = aws_sqs_queue.cloudtrail_response_dlq[0].arn
   }
+
+  depends_on = [aws_sqs_queue_policy.cloudtrail_response_dlq]
 }
 
 resource "aws_cloudwatch_event_target" "cloudtrail_response_sns" {
@@ -796,12 +835,9 @@ resource "aws_cloudwatch_event_target" "cloudtrail_response_sns" {
     input_paths = {
       event_name = "$.detail.eventName"
       region     = "$.region"
-      account    = "$.detail.recipientAccountId"
-      actor      = "$.detail.userIdentity.arn"
-      source_ip  = "$.detail.sourceIPAddress"
       time       = "$.time"
     }
-    input_template = "\"AegisForge CloudTrail alert | event=<event_name> account=<account> region=<region> actor=<actor> source=<source_ip> time=<time>\""
+    input_template = "\"AegisForge CloudTrail alert | severity=HIGH check=<event_name> resource=CloudTrailEvent region=<region> account=****-****-masked status=RECEIVED time=<time> reportS3Key=pending\""
   }
 
   retry_policy {
@@ -809,7 +845,10 @@ resource "aws_cloudwatch_event_target" "cloudtrail_response_sns" {
     maximum_retry_attempts       = 2
   }
 
-  depends_on = [aws_sns_topic_policy.alerts]
+  depends_on = [
+    aws_sns_topic_policy.alerts,
+    aws_sqs_queue_policy.cloudtrail_response_dlq,
+  ]
 }
 
 resource "aws_lambda_permission" "cloudtrail_response_events" {
