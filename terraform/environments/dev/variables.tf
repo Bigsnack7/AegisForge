@@ -55,6 +55,31 @@ variable "cloud_scanner_report_retention_days" {
   default = 90
 }
 
+variable "enable_cloudtrail_response" {
+  type    = bool
+  default = false
+}
+
+variable "cloudtrail_response_dry_run" {
+  type    = bool
+  default = true
+}
+
+variable "cloudtrail_response_s3_allowlist_buckets" {
+  type    = list(string)
+  default = []
+}
+
+variable "cloudtrail_response_s3_allowlist_accounts" {
+  type    = list(string)
+  default = []
+}
+
+variable "cloudtrail_response_security_group_ports" {
+  type    = list(string)
+  default = ["22", "3389"]
+}
+
 variable "query_definitions" {
   description = "Version-controlled CloudWatch Logs Insights queries."
   type = map(object({

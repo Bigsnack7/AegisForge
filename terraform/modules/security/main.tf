@@ -256,6 +256,17 @@ resource "aws_sns_topic_subscription" "email" {
 
 data "aws_iam_policy_document" "alerts_topic" {
   statement {
+    sid    = "AllowCloudTrailResponseLambdaPublish"
+    effect = "Allow"
+    principals {
+      type        = "AWS"
+      identifiers = ["arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/${var.name_prefix}-cloudtrail-response"]
+    }
+    actions   = ["sns:Publish"]
+    resources = [aws_sns_topic.alerts.arn]
+  }
+
+  statement {
     sid    = "AllowEventBridgePublishFromLabRules"
     effect = "Allow"
     principals {
@@ -562,4 +573,269 @@ resource "aws_cloudwatch_metric_alarm" "ec2_status" {
   comparison_operator = "GreaterThanThreshold"
   treat_missing_data  = "notBreaching"
   alarm_actions       = [aws_sns_topic.alerts.arn]
+}
+
+resource "aws_sqs_queue" "cloudtrail_response_dlq" {
+  count = var.enable_cloudtrail_response ? 1 : 0
+
+  name                      = "${var.name_prefix}-cloudtrail-response-dlq"
+  message_retention_seconds = 1209600
+  sqs_managed_sse_enabled   = true
+}
+
+data "archive_file" "cloudtrail_response" {
+  count = var.enable_cloudtrail_response ? 1 : 0
+
+  type        = "zip"
+  source_dir  = "${path.module}/../../.."
+  output_path = "${path.module}/cloudtrail-response.zip"
+  excludes = [
+    ".git",
+    ".github",
+    ".pytest_cache",
+    ".venv",
+    "terraform",
+    "tests",
+    "docs",
+    "__pycache__",
+    "*.pyc",
+    "*.egg-info",
+    "aegisforge-dashboard.sqlite3"
+  ]
+}
+
+data "aws_iam_policy_document" "cloudtrail_response_assume" {
+  count = var.enable_cloudtrail_response ? 1 : 0
+
+  statement {
+    actions = ["sts:AssumeRole"]
+    principals {
+      type        = "Service"
+      identifiers = ["lambda.amazonaws.com"]
+    }
+  }
+}
+
+resource "aws_iam_role" "cloudtrail_response" {
+  count = var.enable_cloudtrail_response ? 1 : 0
+
+  name               = "${var.name_prefix}-cloudtrail-response"
+  assume_role_policy = data.aws_iam_policy_document.cloudtrail_response_assume[0].json
+}
+
+resource "aws_iam_role_policy_attachment" "cloudtrail_response_basic" {
+  count = var.enable_cloudtrail_response ? 1 : 0
+
+  role       = aws_iam_role.cloudtrail_response[0].name
+  policy_arn = "arn:${data.aws_partition.current.partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
+}
+
+data "aws_iam_policy_document" "cloudtrail_response" {
+  count = var.enable_cloudtrail_response ? 1 : 0
+
+  statement {
+    sid = "InspectAndRemediateS3"
+    actions = [
+      "s3:GetBucketAcl",
+      "s3:GetBucketPolicy",
+      "s3:GetBucketPublicAccessBlock",
+      "s3:GetAccountPublicAccessBlock",
+      "s3:PutBucketPublicAccessBlock",
+      "s3:PutAccountPublicAccessBlock"
+    ]
+    resources = ["*"]
+  }
+
+  statement {
+    sid       = "WriteResponseAuditObjects"
+    actions   = ["s3:PutObject"]
+    resources = ["${aws_s3_bucket.audit.arn}/aegisforge/remediation/*"]
+  }
+
+  statement {
+    sid = "InspectAndRemediateSecurityGroups"
+    actions = [
+      "ec2:DescribeSecurityGroups",
+      "ec2:RevokeSecurityGroupIngress"
+    ]
+    resources = ["*"]
+  }
+
+  statement {
+    sid = "InspectAndRestoreCloudTrail"
+    actions = [
+      "cloudtrail:GetTrailStatus",
+      "cloudtrail:StartLogging"
+    ]
+    resources = ["*"]
+  }
+
+  statement {
+    sid       = "PublishOutcome"
+    actions   = ["sns:Publish"]
+    resources = [aws_sns_topic.alerts.arn]
+  }
+
+  statement {
+    sid       = "SendToDeadLetterQueue"
+    actions   = ["sqs:SendMessage"]
+    resources = [aws_sqs_queue.cloudtrail_response_dlq[0].arn]
+  }
+}
+
+resource "aws_iam_role_policy" "cloudtrail_response" {
+  count = var.enable_cloudtrail_response ? 1 : 0
+
+  name   = "cloudtrail-response-least-privilege"
+  role   = aws_iam_role.cloudtrail_response[0].id
+  policy = data.aws_iam_policy_document.cloudtrail_response[0].json
+}
+
+resource "aws_cloudwatch_log_group" "cloudtrail_response" {
+  count = var.enable_cloudtrail_response ? 1 : 0
+
+  name              = "/aws/lambda/${var.name_prefix}-cloudtrail-response"
+  retention_in_days = 14
+}
+
+resource "aws_lambda_function" "cloudtrail_response" {
+  count = var.enable_cloudtrail_response ? 1 : 0
+
+  function_name    = "${var.name_prefix}-cloudtrail-response"
+  role             = aws_iam_role.cloudtrail_response[0].arn
+  filename         = data.archive_file.cloudtrail_response[0].output_path
+  source_code_hash = data.archive_file.cloudtrail_response[0].output_base64sha256
+  handler          = "aegisforge.lambda_handler.lambda_handler"
+  runtime          = "python3.12"
+  architectures    = ["x86_64"]
+  timeout          = 60
+  memory_size      = 256
+
+  dead_letter_config {
+    target_arn = aws_sqs_queue.cloudtrail_response_dlq[0].arn
+  }
+
+  environment {
+    variables = {
+      AWS_REGION            = var.aws_region
+      EXECUTION_ROLE_ARN    = aws_iam_role.cloudtrail_response[0].arn
+      ALERT_TOPIC_ARN       = aws_sns_topic.alerts.arn
+      AUDIT_BUCKET          = aws_s3_bucket.audit.id
+      AUDIT_KEY_PREFIX      = "aegisforge/remediation"
+      DRY_RUN               = tostring(var.cloudtrail_response_dry_run)
+      S3_ALLOWLIST_BUCKETS  = join(",", var.cloudtrail_response_s3_allowlist_buckets)
+      S3_ALLOWLIST_ACCOUNTS = join(",", var.cloudtrail_response_s3_allowlist_accounts)
+      SG_PORTS              = jsonencode(var.cloudtrail_response_security_group_ports)
+    }
+  }
+
+  depends_on = [
+    aws_cloudwatch_log_group.cloudtrail_response,
+    aws_iam_role_policy_attachment.cloudtrail_response_basic,
+    aws_iam_role_policy.cloudtrail_response
+  ]
+}
+
+resource "aws_cloudwatch_event_rule" "cloudtrail_response" {
+  count = var.enable_cloudtrail_response ? 1 : 0
+
+  name        = "${var.name_prefix}-cloudtrail-risky-change"
+  description = "Route selected CloudTrail management events to AegisForge response"
+
+  event_pattern = jsonencode({
+    source = ["aws.cloudtrail"]
+    detail = {
+      eventSource = [
+        "s3.amazonaws.com",
+        "ec2.amazonaws.com",
+        "cloudtrail.amazonaws.com"
+      ]
+      eventName = [
+        "PutBucketAcl",
+        "PutBucketPolicy",
+        "PutBucketPublicAccessBlock",
+        "DeleteBucketPublicAccessBlock",
+        "PutAccountPublicAccessBlock",
+        "DeleteAccountPublicAccessBlock",
+        "AuthorizeSecurityGroupIngress",
+        "ModifySecurityGroupRules",
+        "StopLogging",
+        "DeleteTrail",
+        "UpdateTrail",
+        "PutEventSelectors"
+      ]
+    }
+  })
+}
+
+resource "aws_cloudwatch_event_target" "cloudtrail_response_lambda" {
+  count = var.enable_cloudtrail_response ? 1 : 0
+
+  rule      = aws_cloudwatch_event_rule.cloudtrail_response[0].name
+  target_id = "aegisforge-response"
+  arn       = aws_lambda_function.cloudtrail_response[0].arn
+
+  retry_policy {
+    maximum_event_age_in_seconds = 3600
+    maximum_retry_attempts       = 2
+  }
+
+  dead_letter_config {
+    arn = aws_sqs_queue.cloudtrail_response_dlq[0].arn
+  }
+}
+
+resource "aws_cloudwatch_event_target" "cloudtrail_response_sns" {
+  count = var.enable_cloudtrail_response ? 1 : 0
+
+  rule      = aws_cloudwatch_event_rule.cloudtrail_response[0].name
+  target_id = "immediate-alert"
+  arn       = aws_sns_topic.alerts.arn
+
+  input_transformer {
+    input_paths = {
+      event_name = "$.detail.eventName"
+      region     = "$.region"
+      account    = "$.detail.recipientAccountId"
+      actor      = "$.detail.userIdentity.arn"
+      source_ip  = "$.detail.sourceIPAddress"
+      time       = "$.time"
+    }
+    input_template = "\"AegisForge CloudTrail alert | event=<event_name> account=<account> region=<region> actor=<actor> source=<source_ip> time=<time>\""
+  }
+
+  retry_policy {
+    maximum_event_age_in_seconds = 3600
+    maximum_retry_attempts       = 2
+  }
+
+  depends_on = [aws_sns_topic_policy.alerts]
+}
+
+resource "aws_lambda_permission" "cloudtrail_response_events" {
+  count = var.enable_cloudtrail_response ? 1 : 0
+
+  statement_id  = "AllowExecutionFromCloudTrailEventBridge"
+  action        = "lambda:InvokeFunction"
+  function_name = aws_lambda_function.cloudtrail_response[0].function_name
+  principal     = "events.amazonaws.com"
+  source_arn    = aws_cloudwatch_event_rule.cloudtrail_response[0].arn
+}
+
+resource "aws_cloudwatch_metric_alarm" "cloudtrail_response_errors" {
+  count = var.enable_cloudtrail_response ? 1 : 0
+
+  alarm_name          = "${var.name_prefix}-cloudtrail-response-errors"
+  alarm_description   = "AegisForge CloudTrail response Lambda invocation failed."
+  namespace           = "AWS/Lambda"
+  metric_name         = "Errors"
+  statistic           = "Sum"
+  period              = 300
+  evaluation_periods  = 1
+  threshold           = 1
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  treat_missing_data  = "notBreaching"
+  dimensions          = { FunctionName = aws_lambda_function.cloudtrail_response[0].function_name }
+  alarm_actions       = [aws_sns_topic.alerts.arn]
+  ok_actions          = [aws_sns_topic.alerts.arn]
 }

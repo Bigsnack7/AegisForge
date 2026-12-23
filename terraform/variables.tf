@@ -285,3 +285,30 @@ variable "cloud_scanner_report_retention_days" {
     error_message = "cloud_scanner_report_retention_days must be between 1 and 3653."
   }
 }
+
+variable "enable_cloudtrail_response" {
+  description = "Deploy the opt-in CloudTrail EventBridge response Lambda."
+  type        = bool
+  default     = false
+}
+
+variable "cloudtrail_response_dry_run" {
+  description = "When true, risky response actions are logged and alerted but not applied."
+  type        = bool
+  default     = true
+}
+
+variable "cloudtrail_response_s3_allowlist_buckets" {
+  type    = list(string)
+  default = []
+}
+
+variable "cloudtrail_response_s3_allowlist_accounts" {
+  type    = list(string)
+  default = []
+}
+
+variable "cloudtrail_response_security_group_ports" {
+  type    = list(string)
+  default = ["22", "3389"]
+}

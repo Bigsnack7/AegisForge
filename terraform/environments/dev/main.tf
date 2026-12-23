@@ -99,17 +99,22 @@ module "windows_honeypot" {
 module "security" {
   source = "../../modules/security"
 
-  name_prefix              = local.name_prefix
-  aws_region               = var.aws_region
-  enable_guardduty         = var.enable_guardduty
-  enable_security_hub      = var.enable_security_hub
-  enable_vpc_flow_logs     = var.enable_vpc_flow_logs
-  enable_aws_config        = var.enable_aws_config
-  enable_budget            = var.enable_budget
-  budget_alert_email       = var.budget_alert_email
-  budget_limit_usd         = var.budget_limit_usd
-  alert_email              = var.alert_email
-  audit_log_retention_days = var.audit_log_retention_days
+  name_prefix                               = local.name_prefix
+  aws_region                                = var.aws_region
+  enable_guardduty                          = var.enable_guardduty
+  enable_security_hub                       = var.enable_security_hub
+  enable_vpc_flow_logs                      = var.enable_vpc_flow_logs
+  enable_aws_config                         = var.enable_aws_config
+  enable_budget                             = var.enable_budget
+  budget_alert_email                        = var.budget_alert_email
+  budget_limit_usd                          = var.budget_limit_usd
+  alert_email                               = var.alert_email
+  audit_log_retention_days                  = var.audit_log_retention_days
+  enable_cloudtrail_response                = var.enable_cloudtrail_response
+  cloudtrail_response_dry_run               = var.cloudtrail_response_dry_run
+  cloudtrail_response_s3_allowlist_buckets  = var.cloudtrail_response_s3_allowlist_buckets
+  cloudtrail_response_s3_allowlist_accounts = var.cloudtrail_response_s3_allowlist_accounts
+  cloudtrail_response_security_group_ports  = var.cloudtrail_response_security_group_ports
   health_log_groups = merge(
     var.enable_linux_honeypot ? { linux = module.monitoring.log_group_names.health_linux } : {},
     var.enable_web_honeypot ? { web = module.monitoring.log_group_names.health_web } : {},

@@ -86,8 +86,11 @@ to assess; ignoring all expected exposure would hide real risk.
 - **Usable evidence:** JSON/JSONL output, a local SQLite dashboard, optional
   CloudTrail and honeypot-log investigation, and optional scheduled Lambda/S3
   reporting help operators inspect findings over time.
-- **Safer change control:** discovery is read-only; supported remediations are
-  separate, dry-run-first, explicitly confirmed, reversible, and audited.
+- **Safer change control:** scheduled posture discovery is read-only. Manual
+  remediations are separate, dry-run-first, explicitly confirmed, reversible,
+  and audited. A separate opt-in CloudTrail response Lambda is Terraform code
+  and has a dry-run default, but it is not yet a substitute for the manual
+  approval workflow or live-validated control.
 - **Earlier feedback:** policy and infrastructure checks can run in CI before
   Terraform changes are applied.
 
@@ -643,6 +646,30 @@ incur AWS charges. The feature is opt-in; check current regional pricing and
 the account's billing controls before deployment. An hourly schedule is not
 cost-free and may be changed with `cloud_scanner_schedule`.
 
+### Alerting status and target behavior
+
+The existing SNS topic can receive CloudWatch alarms and EventBridge
+notifications. GuardDuty, Security Hub, and Config do not need to be enabled
+for the core CloudTrail response rule. The repository's desired unification,
+however, is not fully implemented:
+
+- The scheduled scanner does not yet publish one deduplicated SNS summary for
+  newly introduced, non-excepted CRITICAL/HIGH findings.
+- The scheduled scanner does not yet publish a separate SNS notice for scan
+  errors or incomplete checks.
+- Scanner, remediation, and response outcomes do not yet share a fully
+  account-masked message format containing severity, check ID/action,
+  resource, account, region, status, time, and report/outcome S3 key.
+- Dedupe state is not yet persisted in the report bucket.
+- No verified set of three CloudWatch metric filters and threshold alarms for
+  existing honeypot log groups should be assumed to be deployed.
+
+When implemented, scheduled scan state must distinguish unchanged findings,
+new findings, resolved findings, exceptions, and incomplete/error check
+coverage. SNS messages must not include raw logs or secrets and account IDs
+should be masked in alert text. Current SNS and audit behavior should be
+validated before this is described as unified alerting.
+
 ## Threat detection and investigation
 
 The `investigate` command reads regional CloudTrail Event History through the
@@ -710,6 +737,20 @@ separately.
 
 ## Remediation design
 
+There are two distinct change-control planes:
+
+1. **Manual/CLI remediation:** separate roles and exact confirmations,
+   rollback capture, protected-resource checks, and JSONL audit records.
+2. **Opt-in CloudTrail EventBridge response:** Terraform-defined for selected
+   management events, with a separate Lambda role, EventBridge/SNS targets,
+   retries/DLQ, and dry-run default. This plane is not triggered from scheduled
+   posture findings and is not part of the scheduled scanner execution role.
+
+Repository presence and Terraform syntax do not establish live effectiveness.
+Before apply mode is enabled, account-specific permissions, SNS topic policy,
+event delivery, state checks, protected resources, and rollback/incident
+procedures require live validation.
+
 Implemented reversible actions:
 
 | Finding | Apply action | Rollback |
@@ -743,6 +784,14 @@ Protected resources include:
 - OIDC roles and provider;
 - any resource matching `exceptions.yaml`;
 - Terraform or provider protected resources.
+
+The manual remediator's protected-resource policy is not identical to the
+CloudTrail response Lambda's current allowlists. In particular, repository
+code should be updated before any apply claim can include explicit protection
+of decoy security groups and ports 22/80/3389/445. Current exceptions for
+those accepted honeypot listeners are scanner exceptions in
+`config/exceptions.yaml`; they are not yet sufficient protection for every
+response/remediation code path.
 
 IAM role remediations require the exact role name in
 `AEGISFORGE_REMEDIATION_IAM_ROLES`; Terraform's
@@ -996,6 +1045,13 @@ reviewed and explicitly approved.
   Their AWS behavior and Terraform deployment have not been verified against a
   live account. The Lambda writes reports with full account IDs to private S3;
   protect report access and review permissions before deployment.
+- Unified scanner/remediation SNS alerting, persistent scheduled-finding
+  dedupe, and verified honeypot metric-filter alarms are not implemented as
+  a complete pipeline. The repository should not be represented as having
+  those controls until deployed and tested.
+- The opt-in CloudTrail response plane is dry-run-first in variables, but
+  apply behavior, protected-resource parity, account masking, and live
+  EventBridge/SNS/Lambda delivery are not yet established as complete.
 - The S3 dashboard import fetches one object at startup; it does not refresh
   from S3 automatically. The local scan button is a separate, optional path.
 - IAM credential inactivity is heuristic and uses a 90-day threshold; live

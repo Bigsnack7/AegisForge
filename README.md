@@ -2,7 +2,7 @@
 
 **A Cloud Security Posture Management and DevSecOps platform for AWS — with the existing Linux, web, and Windows honeypots as the first audited workload.**
 
-> **At a glance:** read-only AWS posture scanning · optional local scan button or scheduled Lambda scans · private S3 reports · transparent risk scoring · guarded reversible remediation · explicit live-evidence labels.
+> **At a glance:** read-only AWS posture scanning · optional local scan button or scheduled Lambda scans · private S3 reports · transparent risk scoring · guarded remediation planes · explicit live-evidence labels.
 
 ![Status](https://img.shields.io/badge/status-offline%20validated%2C%20live%20AWS%20pending-orange)
 ![Terraform](https://img.shields.io/badge/Terraform-1.10%2B-7B42BC?logo=terraform&logoColor=white)
@@ -25,19 +25,28 @@ that can be reviewed locally or used in CI. Optional guarded remediation keeps
 changes separate from discovery.
 
 This matters because operators get a clearer, auditable view of what was
-checked, what needs attention, and what was intentionally accepted—without
-turning every scan finding into an automatic AWS change. The scanner is
-read-only; remediation requires a separate, explicitly approved path. The
-project is offline-tested, but live AWS behavior is not yet verified.
+checked, what needs attention, and what was intentionally accepted. Scheduled
+posture findings are not, in the implemented scan path, sent to remediation
+automatically. The posture scanner is read-only. A separate opt-in CloudTrail
+response Lambda is present in the Terraform code and can be configured for
+dry-run or apply behavior; it is not an extension of the scheduled scanner's
+read-only role. Do not interpret repository presence or Terraform plans as live
+proof. The project is offline-tested, but live AWS behavior is not yet verified.
 
 ## Challenges encountered and how they were addressed
 
 - **Expected honeypot exposure looked like a security defect.** The scanner
   reports exposed listeners, while expiring, owner-approved exceptions record
   which exposures are intentional. Other findings remain visible.
-- **A scanner must not become an accidental change tool.** Scanning is read-only;
-  remediation uses a separate guarded path with dry-run, exact confirmations,
-  rollback capture, and audit records.
+- **A scanner must not become an accidental change tool.** Scheduled posture
+  scanning is read-only. The manual remediator remains a separate, guarded
+  workflow. The opt-in CloudTrail response plane is a separate Terraform Lambda
+  role and is not granted to the scheduled scanner.
+- **CloudTrail response and scan findings are different control planes.**
+  Scan findings should not silently become AWS changes. CloudTrail EventBridge
+  response is opt-in, defaults to dry-run in the Terraform variables, and has
+  separate state checks and audit/SNS outputs. Live behavior remains
+  unverified.
 - **Reports need to be useful without leaking account identity.** Local reports
   retain full account IDs for accurate joins; published reports mask them, and
   the dashboard masks IDs in its UI. Private S3 reports are treated as sensitive.
@@ -77,7 +86,8 @@ branded **AegisForge for AWS**.
 | Reporting | Scan JSON/JSONL and investigation JSON, internal posture summary, coverage gaps, framework-mapping status, and masked CI artifacts |
 | Dashboard | Loopback-only FastAPI + SQLite dashboard for imported reports, optional confirmed local scans, and optional S3 report imports |
 | Scheduled scanning | Optional Terraform-managed EventBridge schedule, read-only Lambda scanner, and private versioned S3 report bucket; disabled by default |
-| Remediation | Dry-run-first reversible fixes with rollback capture, protected-resource deny-list, exact confirmations, and audit JSONL |
+| Alerting | Existing SNS alert topic and CloudWatch/Lambda/CloudTrail response alarms are Terraform code paths; a unified scheduled-scan finding summary and account-masking format are not yet implemented |
+| Remediation | Manual dry-run-first reversible fixes with rollback capture, protected-resource deny-list, exact confirmations, and audit JSONL; separate opt-in CloudTrail response plane is Terraform code and defaults to dry-run |
 | IaC/CI | Checkov, TFLint, Trivy config scan, Gitleaks, pip-audit, Terraform fmt/validate, Ruff, pytest, and AegisForge policy enforcement |
 
 ## Two-tool security boundary
@@ -430,6 +440,32 @@ with `--enable-live-scan` as described above. Keep the report bucket private
 because reports contain full account IDs. Lambda, EventBridge, CloudWatch Logs,
 and S3 usage may incur charges; review current pricing before enabling the
 feature.
+
+### Alerting and CloudTrail response status
+
+The security Terraform module has an existing SNS alerts topic. GuardDuty,
+Security Hub, and Config resources remain optional and are separate from the
+core CloudTrail response path. The repository also contains an opt-in
+CloudTrail EventBridge rule and response Lambda in `terraform/modules/security/`;
+the response Lambda currently uses a separate execution role and an existing
+management trail rather than requiring a new trail.
+
+The following should not yet be described as implemented:
+
+- A scheduled-scan handler summary that deduplicates unchanged findings and
+  publishes one SNS summary for new, non-excepted CRITICAL/HIGH findings.
+- A separate SNS notice for scan errors/incomplete checks.
+- One shared account-masked scanner/remediation SNS message format.
+- Persistent scheduled-scan finding state in the reports bucket.
+- Up to three verified CloudWatch metric filters and alarms for existing
+  honeypot log groups.
+- Explicit response-handler protection of the decoy security groups and ports
+  22/80/3389/445 equivalent to the manual remediator's protected-resource
+  policy.
+
+These are planned control improvements, not live-validated features. Until
+they are implemented and tested, operators should review raw reports and
+CloudWatch/SNS behavior directly.
 
 ## Live fixture and teardown policy
 

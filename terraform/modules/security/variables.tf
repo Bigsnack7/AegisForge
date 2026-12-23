@@ -18,3 +18,31 @@ variable "audit_log_retention_days" {
 }
 variable "health_log_groups" { type = map(string) }
 variable "instance_ids" { type = map(string) }
+variable "enable_cloudtrail_response" {
+  type    = bool
+  default = false
+}
+variable "cloudtrail_response_dry_run" {
+  type    = bool
+  default = true
+}
+variable "cloudtrail_response_s3_allowlist_buckets" {
+  type    = list(string)
+  default = []
+}
+variable "cloudtrail_response_s3_allowlist_accounts" {
+  type    = list(string)
+  default = []
+}
+variable "cloudtrail_response_security_group_ports" {
+  type    = list(string)
+  default = ["22", "3389"]
+
+  validation {
+    condition = alltrue([
+      for spec in var.cloudtrail_response_security_group_ports :
+      can(regex("^[0-9]+(-[0-9]+)?$", spec))
+    ])
+    error_message = "Security-group ports must be integers or integer ranges such as 8000-8010."
+  }
+}
