@@ -36,6 +36,9 @@ def protected_resource_patterns() -> list[str]:
         "arn:aws:iam::*:role/aegisforge-*",
         "arn:aws:iam::*:role/honeypot-soc-dev-github-*",
         "arn:aws:iam::*:oidc-provider/token.actions.githubusercontent.com",
+        "*-linux-honeypot",
+        "*-web-honeypot",
+        "*-windows-honeypot",
     ]
     configured = os.environ.get("AEGISFORGE_PROTECTED_RESOURCE_PATTERNS", "")
     patterns.extend(name.strip() for name in configured.split(",") if name.strip())
@@ -710,13 +713,39 @@ def remediate_security_group_ssh_rdp(
     ec2 = aws_session.client("ec2", region_name=APPROVED_REGION)
     response = ec2.describe_security_groups(GroupIds=[security_group_id])
     group = response["SecurityGroups"][0]
-    rules = [
-        permission
-        for permission in group.get("IpPermissions", [])
-        if permission.get("FromPort") == port
-        and permission.get("ToPort") == port
-        and any(item.get("CidrIp") == "0.0.0.0/0" for item in permission.get("IpRanges", []))
-    ]
+    protected_by_name = _matches_protected(str(group.get("GroupName", "")))
+    if protected_by_name:
+        raise ValueError(
+            f"Refusing protected security group {resource}; "
+            f"matched deny-list {protected_by_name}"
+        )
+
+    rules = []
+    for permission in group.get("IpPermissions", []):
+        if permission.get("FromPort") != port or permission.get("ToPort") != port:
+            continue
+        public_ipv4 = [
+            item
+            for item in permission.get("IpRanges", [])
+            if item.get("CidrIp") in ("0.0.0.0/0",)
+        ]
+        public_ipv6 = [
+            item
+            for item in permission.get("Ipv6Ranges", [])
+            if item.get("CidrIpv6") == "::/0"
+        ]
+        if not public_ipv4 and not public_ipv6:
+            continue
+        public_permission = {
+            key: permission[key]
+            for key in ("IpProtocol", "FromPort", "ToPort")
+            if key in permission
+        }
+        if public_ipv4:
+            public_permission["IpRanges"] = public_ipv4
+        if public_ipv6:
+            public_permission["Ipv6Ranges"] = public_ipv6
+        rules.append(public_permission)
     if apply and rules:
         rollback = {
             "schema_version": "1.0",
